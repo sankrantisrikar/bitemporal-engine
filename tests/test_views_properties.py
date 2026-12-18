@@ -98,7 +98,9 @@ def test_as_known_returns_what_the_system_returned_then(
 ) -> None:
     """Property 4. Past answers never change, for every view and every as_of day."""
     stats.count("bitemporal_views.histories")
-    engine = Engine(tmp_path_factory.mktemp("e"), DOMAIN)
+    engine = Engine(
+        tmp_path_factory.mktemp("e"), DOMAIN, checkpoint_every=4, retain=None, past_cache=2
+    )
     recorded = [_all_days(engine.views)]
     digests = [engine.views.digest()]
     for n, event in enumerate(events, start=1):
