@@ -47,11 +47,11 @@ small library. Recharts has no heatmap.
 @dataclass(frozen=True, slots=True)
 class Event:
     claim_id: str
-    kind: Kind            # SUBMIT, DENY, APPEAL, PAY, REVERSE, AMEND, VOID
-    valid_day: int        # day number in the calendar domain (see 3.3)
-    fields: Fields        # payer and billed_cents for SUBMIT, reason for DENY, else empty
-    target: str | None    # event_id being corrected, for AMEND and VOID only
-    source_ref: str       # nonce from the source system
+    kind: Kind  # SUBMIT, DENY, APPEAL, PAY, REVERSE, AMEND, VOID
+    valid_day: int  # day number in the calendar domain (see 3.3)
+    fields: Fields  # payer and billed_cents for SUBMIT, reason for DENY, else empty
+    target: str | None  # event_id being corrected, for AMEND and VOID only
+    source_ref: str  # nonce from the source system
     # event_id is derived: sha256 of the canonical encoding of all fields above
 ```
 
