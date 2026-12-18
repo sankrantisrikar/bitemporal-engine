@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git:*)", "Bash(gh:*)", "Bash(make:*)",
+      "Bash(python:*)", "Bash(python3:*)", "Bash(.venv/bin/*)",
+      "Bash(pip:*)", "Bash(pytest:*)", "Bash(ruff:*)", "Bash(mypy:*)",
+      "Bash(npm:*)", "Bash(npx:*)", "Bash(node:*)",
+      "Bash(docker compose:*)"
+    ],
+    "deny": ["Bash(sudo:*)", "Read(./.env)"]
+  }
+}

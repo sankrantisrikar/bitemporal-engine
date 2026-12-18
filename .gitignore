@@ -1,0 +1,15 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+node_modules/
+dashboard/dist/
+data/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
