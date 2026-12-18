@@ -207,3 +207,13 @@ def test_same_day_events_follow_the_lifecycle_order(
             assert engine.views.settled_count("P") == 0
             assert engine.views.aging(as_of=3) == ((1, 5), (0, 0), (0, 0), (0, 0))
         engine.close()
+
+
+@pytest.mark.parametrize("settle_day", [14, 15, 16, 39])
+def test_days_to_settle_saturates_at_the_cap(tmp_path: Path, settle_day: int) -> None:
+    """Values at or past the cap read as cap - 1. The edge is where this goes wrong."""
+    events = [Event("X", Kind.OPEN, 0, group="P"), Event("X", Kind.SETTLE, settle_day)]
+    engine = _run(tmp_path, events)
+    assert engine.views.percentile("P", 50) == min(settle_day, DOMAIN.dts_cap - 1)
+    assert engine.views.snapshot() == oracle.snapshot(events, DOMAIN, DOMAIN.days - 1)
+    engine.close()

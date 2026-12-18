@@ -51,13 +51,13 @@ one small library.
 @dataclass(frozen=True)
 class Event:
     entity_id: str
-    kind: Kind            # OPEN, REJECT, CONTEST, SETTLE, REVERSE, AMEND, VOID
-    valid_day: int        # day number in the calendar domain (see 3.4)
-    group: str            # set on OPEN. On AMEND, the replacement value
-    amount_cents: int     # set on OPEN. On AMEND, the replacement value
-    amended_day: int      # AMEND only: the replacement valid_day for the target
-    target: str           # AMEND and VOID only: the event_id being corrected
-    source_ref: str       # nonce from the source system
+    kind: Kind  # OPEN, REJECT, CONTEST, SETTLE, REVERSE, AMEND, VOID
+    valid_day: int  # day number in the calendar domain (see 3.4)
+    group: str  # set on OPEN. On AMEND, the replacement value
+    amount_cents: int  # set on OPEN. On AMEND, the replacement value
+    amended_day: int  # AMEND only: the replacement valid_day for the target
+    target: str  # AMEND and VOID only: the event_id being corrected
+    source_ref: str  # nonce from the source system
     # event_id is derived: sha256 of the canonical JSON of all fields above
 ```
 
