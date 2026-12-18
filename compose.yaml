@@ -1,0 +1,12 @@
+# docker compose up, then open http://localhost:8000
+# One service. It seeds three synthetic datasets on first start.
+services:
+  timemachine:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - timemachine-data:/data
+
+volumes:
+  timemachine-data:

@@ -261,15 +261,24 @@ def create_app(
         points: Annotated[int, Query(ge=2, le=200)] = 60,
     ) -> list[dict[str, Any]]:
         """How one cell of the rejection view read at evenly spaced system times."""
+        try:
+            parse_month(month)
+        except ValueError:
+            raise HTTPException(422, "month must look like 2025-03") from None
         _, engine, lock = store.get(key)
         with lock:
             head = engine.log.head_seq
             cache_key = ("restatement", key, group, month, points, head)
             if cache_key not in store.cache and head:
-                first, last = engine.log.time_at_seq(1), engine.log.head_time
+                # Sample from the start of the month to 240 days later, inside the log's
+                # own time range. That is where the number moves.
+                cell = parse_month(month)
+                month_start = date(cell // 12, cell % 12 + 1, 1)
+                opens = ((month_start - date(1970, 1, 1)).days) * DAY_US
+                first = max(engine.log.time_at_seq(1), opens)
+                last = max(first, min(engine.log.head_time, opens + 240 * DAY_US))
                 times = [first + (last - first) * i // (points - 1) for i in range(points)]
                 seqs = [engine.log.seq_at_time(t) for t in times]
-                cell = parse_month(month)
                 rows = []
                 for when, (seq, past) in zip(times, engine.walk(seqs), strict=True):
                     rejected, decided = past.rejection(group, cell)
