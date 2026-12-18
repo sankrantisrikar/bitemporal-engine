@@ -11,14 +11,14 @@ AGING_BUCKETS = ("0-30", "31-60", "61-90", "90+")
 class Snapshot:
     """All three views at one (as_of, as_known) point.
 
-    denial: (payer, month) -> (denied, adjudicated). Cells with nothing adjudicated are absent.
-    dtp: payer -> (paid claims, median days, p90 days). Payers with no paid claim are absent.
-    ar: one (open claims, billed cents) pair per bucket in AGING_BUCKETS.
+    rejection: (group, month) -> (rejected, decided). Cells with nothing decided are absent.
+    settle: group -> (settled entities, median days, p90 days). Groups with none are absent.
+    aging: one (open entities, amount cents) pair per bucket in AGING_BUCKETS.
     """
 
-    denial: dict[tuple[str, int], tuple[int, int]]
-    dtp: dict[str, tuple[int, int, int]]
-    ar: tuple[tuple[int, int], ...]
+    rejection: dict[tuple[str, int], tuple[int, int]]
+    settle: dict[str, tuple[int, int, int]]
+    aging: tuple[tuple[int, int], ...]
 
 
 def nearest_rank(p: int, n: int) -> int:

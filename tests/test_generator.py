@@ -3,16 +3,19 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date
 
-from claims_engine.events import Domain, Kind, validate
-from claims_engine.generator import DAY_US, GenConfig, generate, reorder
+import pytest
+
+from timemachine.datasets import DATASETS, Dataset
+from timemachine.events import Domain, Kind, validate
+from timemachine.generator import DAY_US, GenConfig, generate, reorder
 
 DOMAIN = Domain(epoch=date(2025, 1, 1))
-CFG = GenConfig(domain=DOMAIN, seed=11, claims=3000)
+CFG = GenConfig(domain=DOMAIN, seed=11, entities=3000)
 
 
 def test_same_seed_same_output() -> None:
     assert generate(CFG) == generate(CFG)
-    assert generate(CFG) != generate(GenConfig(domain=DOMAIN, seed=12, claims=3000))
+    assert generate(CFG) != generate(GenConfig(domain=DOMAIN, seed=12, entities=3000))
 
 
 def test_output_is_valid_and_sorted_by_arrival() -> None:
@@ -23,8 +26,13 @@ def test_output_is_valid_and_sorted_by_arrival() -> None:
     assert times == sorted(times)
 
 
-def test_contains_every_hard_case() -> None:
-    arrivals = generate(CFG)
+@pytest.mark.parametrize("dataset", DATASETS.values(), ids=list(DATASETS))
+def test_every_dataset_contains_every_hard_case(dataset: Dataset) -> None:
+    arrivals = generate(GenConfig(domain=DOMAIN, dataset=dataset, seed=11, entities=8000))
+    assert {a.event.group for a in arrivals if a.event.kind is Kind.OPEN} == {
+        g.name for g in dataset.groups
+    }
+    assert dataset.kind_of(dataset.kind_names[Kind.REVERSE]) is Kind.REVERSE
     kinds = Counter(a.event.kind for a in arrivals)
     assert all(kinds[k] > 0 for k in Kind)
 

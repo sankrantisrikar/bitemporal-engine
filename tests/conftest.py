@@ -12,8 +12,9 @@ from hypothesis import HealthCheck, settings
 from tests import stats
 
 _COMMON = {"deadline": None, "suppress_health_check": [HealthCheck.too_slow]}
-settings.register_profile("quick", max_examples=100, **_COMMON)  # type: ignore[arg-type]
-settings.register_profile("ci", max_examples=300, **_COMMON)  # type: ignore[arg-type]
+# quick and ci are derandomized: the same examples every run, so CI cannot flake.
+settings.register_profile("quick", max_examples=100, derandomize=True, **_COMMON)  # type: ignore[arg-type]
+settings.register_profile("ci", max_examples=300, derandomize=True, **_COMMON)  # type: ignore[arg-type]
 settings.register_profile("thorough", max_examples=3000, **_COMMON)  # type: ignore[arg-type]
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "quick"))
 

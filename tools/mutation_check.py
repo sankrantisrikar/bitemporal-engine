@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
-SRC = ROOT / "src" / "claims_engine"
+SRC = ROOT / "src" / "timemachine"
 
 # (file, original text, mutated text, what is wrong)
 MUTANTS = [
@@ -29,33 +29,33 @@ MUTANTS = [
     ),
     (
         "rules.py",
-        "_RANK = {Kind.SUBMIT: 0, Kind.DENY: 1, Kind.APPEAL: 2, Kind.PAY: 3, Kind.REVERSE: 4}",
-        "_RANK = {Kind.SUBMIT: 0, Kind.DENY: 1, Kind.APPEAL: 2, Kind.PAY: 4, Kind.REVERSE: 3}",
+        "_RANK = {Kind.OPEN: 0, Kind.REJECT: 1, Kind.CONTEST: 2, Kind.SETTLE: 3, Kind.REVERSE: 4}",
+        "_RANK = {Kind.OPEN: 0, Kind.REJECT: 1, Kind.CONTEST: 2, Kind.SETTLE: 4, Kind.REVERSE: 3}",
         "same-day reverse sorts before pay",
     ),
     (
         "rules.py",
-        "        elif f.kind is Kind.PAY and paid_value is None:\n            if not decided:",
-        "        elif f.kind is Kind.PAY and paid_value is None:\n            if True:",
-        "a payment after a denial counts as a second decision",
+        "        elif f.kind is Kind.SETTLE and settled_value is None:\n            if not decided:",
+        "        elif f.kind is Kind.SETTLE and settled_value is None:\n            if True:",
+        "a settlement after a rejection counts as a second decision",
     ),
     (
         "rules.py",
-        "paid_value = min(f.day - submit.day, domain.dtp_cap - 1)",
-        "paid_value = min(f.day - submit.day, domain.dtp_cap - 2)",
+        "settled_value = min(f.day - opened.day, domain.dts_cap - 1)",
+        "settled_value = min(f.day - opened.day, domain.dts_cap - 2)",
         "saturation off by one",
     ),
     (
         "rules.py",
-        "            add(Atom(_AR_COUNT, submit.day, f.day), 1)\n            add(Atom(_AR_CENTS, submit.day, f.day), submit.billed_cents)\n            paid_value = None",
-        "            paid_value = None",
+        "            add(Atom(_OPEN_COUNT, opened.day, f.day), 1)\n            add(Atom(_OPEN_CENTS, opened.day, f.day), opened.amount_cents)\n            settled_value = None",
+        "            settled_value = None",
         "a reversal does not reopen receivables",
     ),
     (
         "rules.py",
-        "        if f.kind is Kind.DENY and not decided:",
-        "        if f.kind is Kind.DENY:",
-        "every denial counts, not only the first decision",
+        "        if f.kind is Kind.REJECT and not decided:",
+        "        if f.kind is Kind.REJECT:",
+        "every rejection counts, not only the first decision",
     ),
     (
         "fenwick.py",
@@ -83,8 +83,8 @@ MUTANTS = [
     ),
     (
         "engine.py",
-        "before = claim_atoms(known[:-1], self.domain)",
-        "before = claim_atoms([], self.domain)",
+        "before = entity_atoms(known[:-1], self.domain)",
+        "before = entity_atoms([], self.domain)",
         "old atoms are never retracted",
     ),
     (
@@ -98,6 +98,24 @@ MUTANTS = [
         "return max(1, -(-p * n // 100))",
         "return max(1, p * n // 100)",
         "percentile rank rounds down",
+    ),
+    (
+        "engine.py",
+        "if atom.key == key and x_lo <= atom.x <= x_hi and atom.day <= day:",
+        "if atom.key == key and x_lo <= atom.x <= x_hi and atom.day < day:",
+        "explain drops changes that take effect on the as_of day itself",
+    ),
+    (
+        "checkpoint.py",
+        "if len(blob) < len(_MAGIC) + 4 + 32 or hashlib.sha256(body).digest() != checksum:",
+        "if len(blob) < len(_MAGIC) + 4 + 32:",
+        "checkpoint checksum is not verified",
+    ),
+    (
+        "engine.py",
+        "            if applied == seq and chain == self.log.chain_at(seq):",
+        "            if applied == seq:",
+        "a checkpoint from a different log is accepted",
     ),
 ]
 

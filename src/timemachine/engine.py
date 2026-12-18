@@ -12,12 +12,12 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from claims_engine import checkpoint
-from claims_engine.events import Domain, Event, validate
-from claims_engine.faults import NO_FAULTS, Faults
-from claims_engine.log import EventLog
-from claims_engine.rules import ClaimState, atom_delta, claim_atoms, claim_state
-from claims_engine.views import Views
+from timemachine import checkpoint
+from timemachine.events import Domain, Event, validate
+from timemachine.faults import NO_FAULTS, Faults
+from timemachine.log import EventLog
+from timemachine.rules import Atom, EntityState, TreeKey, atom_delta, entity_atoms, entity_state
+from timemachine.views import Views
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,20 @@ class Metrics:
     log_bytes: int
     recovered_from_seq: int
     recovery_seconds: float
+
+
+@dataclass(frozen=True)
+class Contribution:
+    """One log entry's exact effect on a measure: x -> signed change."""
+
+    seq: int
+    system_time: int
+    event: Event
+    by_x: dict[int, int]
+
+    @property
+    def delta(self) -> int:
+        return sum(self.by_x.values())
 
 
 class Engine:
@@ -108,17 +122,23 @@ class Engine:
         if count:
             self._last_batch = (count, elapsed)
 
+    def _delta(self, seq: int, event: Event) -> dict[Atom, int]:
+        """The atoms that log entry seq adds and removes.
+
+        Re-derives the one entity with and without the event and takes the difference.
+        Time O(log n + k log k): one index read of the entity's k events, the rules twice.
+        """
+        known = self.log.entity_events(event.entity_id, seq)
+        before = entity_atoms(known[:-1], self.domain)
+        return atom_delta(before, entity_atoms(known, self.domain))
+
     def _apply(self, views: Views, seq: int, event: Event) -> None:
         """Fold log entry seq into the views by changing only what this event changes.
 
-        Re-derives the one claim with and without the event and applies the difference.
-        Time O(log n + k log k + a log^2 days): one index read of the claim's k events,
-        the rules twice, and a changed atoms. It does not depend on the number of claims.
+        Time O(log n + k log k + a log^2 days) for a changed atoms. It does not depend on
+        the number of entities.
         """
-        known = self.log.claim_events(event.claim_id, seq)
-        before = claim_atoms(known[:-1], self.domain)
-        after = claim_atoms(known, self.domain)
-        views.apply(atom_delta(before, after), self._faults)
+        views.apply(self._delta(seq, event), self._faults)
 
     def checkpoint(self) -> None:
         """Save the views at the current log position, then drop old checkpoints."""
@@ -209,15 +229,45 @@ class Engine:
             position = seq
             yield seq, views
 
-    def claim(
-        self, claim_id: str, as_of: int | None = None, as_known: int | None = None
-    ) -> ClaimState:
-        """One claim as of a valid day, using only what was known at a sequence number.
+    def explain(
+        self,
+        key: TreeKey,
+        x_lo: int,
+        x_hi: int,
+        as_of: int | None,
+        from_known: int,
+        to_known: int,
+    ) -> list[Contribution]:
+        """Why one measure differs between two system times, event by event.
 
-        Time O(log n + k log k): one index read of the claim's k events, then the rules.
+        Returns each log entry in (from_known, to_known] that moved the measure, with the
+        exact amount it moved it. The amounts sum to the difference of the measure between
+        the two times. This is exact because the views are sums of atoms and each entry's
+        atoms are known. Time O((to - from) * (log n + k log k)).
         """
         day = self.domain.days - 1 if as_of is None else as_of
-        return claim_state(self.log.claim_events(claim_id, self.known_seq(as_known)), day)
+        out = []
+        for seq, system_time, event in self.log.read_timed(
+            self.known_seq(from_known), self.known_seq(to_known)
+        ):
+            by_x: dict[int, int] = {}
+            for atom, weight in self._delta(seq, event).items():
+                if atom.key == key and x_lo <= atom.x <= x_hi and atom.day <= day:
+                    by_x[atom.x] = by_x.get(atom.x, 0) + weight
+            by_x = {x: w for x, w in by_x.items() if w}
+            if by_x:
+                out.append(Contribution(seq, system_time, event, by_x))
+        return out
+
+    def entity(
+        self, entity_id: str, as_of: int | None = None, as_known: int | None = None
+    ) -> EntityState:
+        """One entity as of a valid day, using only what was known at a sequence number.
+
+        Time O(log n + k log k): one index read of the entity's k events, then the rules.
+        """
+        day = self.domain.days - 1 if as_of is None else as_of
+        return entity_state(self.log.entity_events(entity_id, self.known_seq(as_known)), day)
 
     def metrics(self) -> Metrics:
         seqs = checkpoint.list_seqs(self._dir)

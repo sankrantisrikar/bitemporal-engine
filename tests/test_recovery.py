@@ -14,13 +14,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from claims_engine import checkpoint
-from claims_engine.engine import Engine
-from claims_engine.events import Domain, Event, Kind
-from claims_engine.faults import CrashAt, Faults, SimulatedCrash
-from claims_engine.generator import GenConfig, generate
 from tests import stats
 from tests.strategies import DOMAIN, arrivals
+from timemachine import checkpoint
+from timemachine.engine import Engine
+from timemachine.events import Domain, Event, Kind
+from timemachine.faults import CrashAt, Faults, SimulatedCrash
+from timemachine.generator import GenConfig, generate
 
 EVERY = 3  # checkpoint every 3 events, so most runs cross several checkpoints
 
@@ -106,8 +106,8 @@ def test_crash_anywhere_then_recover(
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_every_single_crash_point_of_a_generated_run(tmp_path: Path, seed: int) -> None:
     """Exhaustive: kill at every hit of every fault point, one run per hit."""
-    domain = Domain(epoch=date(2025, 1, 1), days=DOMAIN.days, dtp_cap=DOMAIN.dtp_cap)
-    arrived = generate(GenConfig(domain=domain, seed=seed, claims=12, submit_span_days=10))
+    domain = Domain(epoch=date(2025, 1, 1), days=DOMAIN.days, dts_cap=DOMAIN.dts_cap)
+    arrived = generate(GenConfig(domain=domain, seed=seed, entities=12, open_span_days=10))
     events = [a.event for a in arrived]
     batches = _batches(events, 4)
     counter, expected = _uninterrupted(tmp_path / "ref", batches)
@@ -130,9 +130,9 @@ def test_every_single_crash_point_of_a_generated_run(tmp_path: Path, seed: int) 
 
 def _three_events() -> list[Event]:
     return [
-        Event("A", Kind.SUBMIT, 1, payer="P", billed_cents=100),
-        Event("A", Kind.PAY, 5),
-        Event("B", Kind.SUBMIT, 2, payer="Q", billed_cents=300),
+        Event("A", Kind.OPEN, 1, group="P", amount_cents=100),
+        Event("A", Kind.SETTLE, 5),
+        Event("B", Kind.OPEN, 2, group="Q", amount_cents=300),
     ]
 
 
@@ -195,7 +195,7 @@ def test_checkpoint_from_another_log_or_calendar_is_ignored(tmp_path: Path) -> N
     assert reopened.views.serialize() == expected
     reopened.close()
 
-    other_calendar = Domain(epoch=DOMAIN.epoch, days=DOMAIN.days, dtp_cap=DOMAIN.dtp_cap + 1)
+    other_calendar = Domain(epoch=DOMAIN.epoch, days=DOMAIN.days, dts_cap=DOMAIN.dts_cap + 1)
     reopened = Engine(tmp_path / "a", other_calendar, checkpoint_every=0)
     assert reopened.metrics().recovered_from_seq == 0
     reopened.close()
@@ -212,8 +212,8 @@ def test_retention_keeps_the_newest_checkpoints(tmp_path: Path) -> None:
 
 
 def test_walk_matches_at_and_uses_checkpoints(tmp_path: Path) -> None:
-    domain = Domain(epoch=date(2025, 1, 1), days=128, dtp_cap=64)
-    arrived = generate(GenConfig(domain=domain, seed=5, claims=40, submit_span_days=60))
+    domain = Domain(epoch=date(2025, 1, 1), days=128, dts_cap=64)
+    arrived = generate(GenConfig(domain=domain, seed=5, entities=40, open_span_days=60))
     engine = Engine(tmp_path, domain, checkpoint_every=16, retain=None, past_cache=2)
     engine.ingest([a.event for a in arrived], system_time=1)
     head = engine.log.head_seq
@@ -238,12 +238,12 @@ _CHILD = """
 import sys
 from datetime import date
 from pathlib import Path
-from claims_engine.engine import Engine
-from claims_engine.events import Domain
-from claims_engine.generator import GenConfig, generate
+from timemachine.engine import Engine
+from timemachine.events import Domain
+from timemachine.generator import GenConfig, generate
 
-domain = Domain(epoch=date(2025, 1, 1), days=128, dtp_cap=64)
-arrived = generate(GenConfig(domain=domain, seed=9, claims=1500, submit_span_days=60))
+domain = Domain(epoch=date(2025, 1, 1), days=128, dts_cap=64)
+arrived = generate(GenConfig(domain=domain, seed=9, entities=1500, open_span_days=60))
 engine = Engine(Path(sys.argv[1]), domain, checkpoint_every=50, retain=2)
 print("ready", flush=True)
 for i in range(0, len(arrived), 7):
@@ -255,8 +255,8 @@ print("done", flush=True)
 
 def test_real_sigkill_then_recover(tmp_path: Path) -> None:
     """A sanity check with a real process and a real kill, not a simulated one."""
-    domain = Domain(epoch=date(2025, 1, 1), days=128, dtp_cap=64)
-    arrived = generate(GenConfig(domain=domain, seed=9, claims=1500, submit_span_days=60))
+    domain = Domain(epoch=date(2025, 1, 1), days=128, dts_cap=64)
+    arrived = generate(GenConfig(domain=domain, seed=9, entities=1500, open_span_days=60))
 
     def finish(directory: Path) -> tuple[bytes, bytes]:
         engine = Engine(directory, domain, checkpoint_every=50, retain=2)

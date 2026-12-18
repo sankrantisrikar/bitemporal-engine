@@ -5,7 +5,7 @@ import random
 from hypothesis import given
 from hypothesis import strategies as st
 
-from claims_engine.fenwick import Fenwick2D
+from timemachine.fenwick import Fenwick2D
 
 W, D = 11, 13
 _POINTS = st.lists(

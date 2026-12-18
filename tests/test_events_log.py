@@ -7,10 +7,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from claims_engine.events import Event, InvalidEvent, Kind, month_label, parse_month, validate
-from claims_engine.faults import CrashAt, SimulatedCrash
-from claims_engine.log import GENESIS, EventLog, LogCorruption, chain_step
 from tests.strategies import DOMAIN, arrivals
+from timemachine.events import Event, InvalidEvent, Kind, month_label, parse_month, validate
+from timemachine.faults import CrashAt, SimulatedCrash
+from timemachine.log import GENESIS, EventLog, LogCorruption, chain_step
 
 
 def _fresh(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -18,17 +18,17 @@ def _fresh(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def test_event_id_depends_on_every_field() -> None:
-    base = Event("A", Kind.PAY, 3, source_ref="1")
-    assert base.event_id == Event("A", Kind.PAY, 3, source_ref="1").event_id
+    base = Event("A", Kind.SETTLE, 3, source_ref="1")
+    assert base.event_id == Event("A", Kind.SETTLE, 3, source_ref="1").event_id
     others = [
-        Event("B", Kind.PAY, 3, source_ref="1"),
-        Event("A", Kind.DENY, 3, source_ref="1"),
-        Event("A", Kind.PAY, 4, source_ref="1"),
-        Event("A", Kind.PAY, 3, source_ref="2"),
-        Event("A", Kind.PAY, 3, source_ref="1", payer="P"),
-        Event("A", Kind.PAY, 3, source_ref="1", billed_cents=1),
-        Event("A", Kind.PAY, 3, source_ref="1", amended_day=1),
-        Event("A", Kind.PAY, 3, source_ref="1", target="x"),
+        Event("B", Kind.SETTLE, 3, source_ref="1"),
+        Event("A", Kind.REJECT, 3, source_ref="1"),
+        Event("A", Kind.SETTLE, 4, source_ref="1"),
+        Event("A", Kind.SETTLE, 3, source_ref="2"),
+        Event("A", Kind.SETTLE, 3, source_ref="1", group="P"),
+        Event("A", Kind.SETTLE, 3, source_ref="1", amount_cents=1),
+        Event("A", Kind.SETTLE, 3, source_ref="1", amended_day=1),
+        Event("A", Kind.SETTLE, 3, source_ref="1", target="x"),
     ]
     assert len({base.event_id, *(e.event_id for e in others)}) == 9
 
@@ -51,11 +51,11 @@ def test_month_labels() -> None:
 @pytest.mark.parametrize(
     "event",
     [
-        Event("", Kind.PAY, 0),
-        Event("A", Kind.PAY, -1),
-        Event("A", Kind.PAY, DOMAIN.days),
-        Event("A", Kind.SUBMIT, 0),
-        Event("A", Kind.SUBMIT, 0, payer="P", billed_cents=-1),
+        Event("", Kind.SETTLE, 0),
+        Event("A", Kind.SETTLE, -1),
+        Event("A", Kind.SETTLE, DOMAIN.days),
+        Event("A", Kind.OPEN, 0),
+        Event("A", Kind.OPEN, 0, group="P", amount_cents=-1),
         Event("A", Kind.VOID, 0),
         Event("A", Kind.AMEND, 0, target="x", amended_day=DOMAIN.days),
     ],
@@ -82,7 +82,7 @@ def test_append_is_idempotent(
 
 def test_duplicate_inside_one_batch(tmp_path: Path) -> None:
     log = EventLog(tmp_path / "log.db")
-    e = Event("A", Kind.PAY, 1)
+    e = Event("A", Kind.SETTLE, 1)
     assert log.append([e, e, e], 5) == 1
     assert log.head_seq == 1
 
@@ -90,9 +90,9 @@ def test_duplicate_inside_one_batch(tmp_path: Path) -> None:
 def test_log_survives_reopen_and_keeps_time_monotonic(tmp_path: Path) -> None:
     path = tmp_path / "log.db"
     log = EventLog(path)
-    log.append([Event("A", Kind.SUBMIT, 1, payer="P")], 100)
-    log.append([Event("A", Kind.PAY, 2)], 50)  # clock went backwards
-    log.append([Event("B", Kind.SUBMIT, 3, payer="P")], 200)
+    log.append([Event("A", Kind.OPEN, 1, group="P")], 100)
+    log.append([Event("A", Kind.SETTLE, 2)], 50)  # clock went backwards
+    log.append([Event("B", Kind.OPEN, 3, group="P")], 200)
     chain = log.head_chain
     log.close()
 
@@ -100,8 +100,8 @@ def test_log_survives_reopen_and_keeps_time_monotonic(tmp_path: Path) -> None:
     assert (log.head_seq, log.head_time, log.head_chain) == (3, 200, chain)
     assert [log.time_at_seq(s) for s in (1, 2, 3)] == [100, 100, 200]
     assert [log.seq_at_time(t) for t in (0, 99, 100, 150, 200, 999)] == [0, 0, 2, 2, 3, 3]
-    assert [e.claim_id for e in log.claim_events("A", 3)] == ["A", "A"]
-    assert len(log.claim_events("A", 1)) == 1
+    assert [e.entity_id for e in log.entity_events("A", 3)] == ["A", "A"]
+    assert len(log.entity_events("A", 1)) == 1
     assert log.chain_at(0) == GENESIS
     assert log.chain_at(3) == chain
     assert log.chain_at(4) is None
@@ -109,7 +109,7 @@ def test_log_survives_reopen_and_keeps_time_monotonic(tmp_path: Path) -> None:
 
 def test_chain_matches_definition(tmp_path: Path) -> None:
     log = EventLog(tmp_path / "log.db")
-    a, b = Event("A", Kind.PAY, 1), Event("A", Kind.PAY, 2)
+    a, b = Event("A", Kind.SETTLE, 1), Event("A", Kind.SETTLE, 2)
     log.append([a, b], 1)
     assert log.head_chain == chain_step(chain_step(GENESIS, a.body), b.body)
 
@@ -125,7 +125,7 @@ def test_chain_matches_definition(tmp_path: Path) -> None:
 def test_verify_detects_tampering(tmp_path: Path, tamper: str) -> None:
     path = tmp_path / "log.db"
     log = EventLog(path)
-    log.append([Event("A", Kind.PAY, d) for d in (1, 2, 3)], 1)
+    log.append([Event("A", Kind.SETTLE, d) for d in (1, 2, 3)], 1)
     assert log.verify() == 3
     log.close()
     conn = sqlite3.connect(path)
@@ -141,7 +141,7 @@ def test_crash_before_commit_stores_nothing(tmp_path: Path, crash_at: int) -> No
     path = tmp_path / "log.db"
     log = EventLog(path, CrashAt(crash_at))
     with pytest.raises(SimulatedCrash):
-        log.append([Event("A", Kind.PAY, 1), Event("A", Kind.PAY, 2)], 1)
+        log.append([Event("A", Kind.SETTLE, 1), Event("A", Kind.SETTLE, 2)], 1)
     log.close()
     reopened = EventLog(path)
     assert reopened.head_seq == 0
@@ -151,8 +151,8 @@ def test_crash_before_commit_stores_nothing(tmp_path: Path, crash_at: int) -> No
 def test_lateness_histogram(tmp_path: Path) -> None:
     log = EventLog(tmp_path / "log.db")
     day_us = 86_400_000_000
-    log.append([Event("A", Kind.PAY, 3)], (100 + 3) * day_us + 5)  # on time
-    log.append([Event("A", Kind.PAY, 4)], (100 + 20) * day_us)  # 16 days late
-    log.append([Event("A", Kind.PAY, 30)], (100 + 21) * day_us)  # arrives early: lag 0
+    log.append([Event("A", Kind.SETTLE, 3)], (100 + 3) * day_us + 5)  # on time
+    log.append([Event("A", Kind.SETTLE, 4)], (100 + 20) * day_us)  # 16 days late
+    log.append([Event("A", Kind.SETTLE, 30)], (100 + 21) * day_us)  # arrives early: lag 0
     assert log.lateness(3, 100, 7, 7) == [(0, 0, 1), (0, 2, 1), (4, 0, 1)]
     assert log.lateness(1, 100, 7, 7) == [(0, 0, 1)]

@@ -24,7 +24,7 @@ dashboard:
 	cd dashboard && npm ci && npm run build
 
 demo: dashboard
-	$(PY) -m claims_api.demo
+	$(PY) -m timemachine_api.demo
 
 clean:
 	rm -rf data .pytest_cache .mypy_cache .ruff_cache .hypothesis dashboard/dist

@@ -15,9 +15,9 @@ import sys
 import zlib
 from pathlib import Path
 
-from claims_engine.events import Domain
-from claims_engine.faults import NO_FAULTS, Faults
-from claims_engine.views import Views
+from timemachine.events import Domain
+from timemachine.faults import NO_FAULTS, Faults
+from timemachine.views import Views
 
 _MAGIC = b"CTMCKPT1"
 _SUFFIX = ".ckpt"
@@ -33,7 +33,7 @@ def _header(domain: Domain, applied_seq: int, chain: bytes) -> dict[str, object]
         "byteorder": sys.byteorder,
         "chain": chain.hex(),
         "days": domain.days,
-        "dtp_cap": domain.dtp_cap,
+        "dts_cap": domain.dts_cap,
         "epoch": domain.epoch.isoformat(),
     }
 

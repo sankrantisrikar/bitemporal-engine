@@ -10,16 +10,16 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from claims_engine import oracle
-from claims_engine.engine import Engine
-from claims_engine.events import Domain, Event, Kind
-from claims_engine.generator import GenConfig, generate
-from claims_engine.snapshot import Snapshot
-from claims_engine.views import Views
 from tests import stats
-from tests.strategies import DOMAIN, PAYERS, arrivals
+from tests.strategies import DOMAIN, GROUPS, arrivals
 from tests.test_oracle import DOMAIN as WORKED_DOMAIN
 from tests.test_oracle import MARCH, WORKED
+from timemachine import oracle
+from timemachine.engine import Engine
+from timemachine.events import Domain, Event, Kind
+from timemachine.generator import GenConfig, generate
+from timemachine.snapshot import Snapshot
+from timemachine.views import Views
 
 DAYS = range(-1, DOMAIN.days)
 
@@ -48,13 +48,13 @@ def test_incremental_equals_batch_after_every_event(
         for v in DAYS:
             assert engine.views.snapshot(v) == oracle.snapshot(events[:n], DOMAIN, v)
     for v in (0, DOMAIN.days // 2, DOMAIN.days - 1):
-        expected = oracle.days_to_payment(events, DOMAIN, v)
-        for payer in PAYERS:
-            values = expected.get(payer, [])
-            assert engine.views.paid_count(payer, v) == len(values)
+        expected = oracle.days_to_settle(events, DOMAIN, v)
+        for group in GROUPS:
+            values = expected.get(group, [])
+            assert engine.views.settled_count(group, v) == len(values)
             for p in range(1, 101):
                 want = oracle.percentile(values, p) if values else None
-                assert engine.views.percentile(payer, p, v) == want
+                assert engine.views.percentile(group, p, v) == want
     engine.close()
 
 
@@ -138,14 +138,14 @@ def test_worked_example_from_design(tmp_path: Path) -> None:
     for n, event in enumerate(WORKED, start=1):
         engine.ingest([event], system_time=n)
     last = WORKED_DOMAIN.days - 1
-    assert engine.views.denial("ACME", MARCH) == (1, 2)
-    assert engine.at(3).denial("ACME", MARCH) == (0, 1)
-    assert engine.views.denial("ACME", MARCH, as_of=21) == (0, 1)
+    assert engine.views.rejection("ACME", MARCH) == (1, 2)
+    assert engine.at(3).rejection("ACME", MARCH) == (0, 1)
+    assert engine.views.rejection("ACME", MARCH, as_of=21) == (0, 1)
     assert engine.views.percentile("ACME", 50, as_of=31) == 18
     assert engine.views.percentile("ACME", 50, as_of=last) is None
-    assert engine.views.ar_aging(as_of=30) == ((1, 25000), (0, 0), (0, 0), (0, 0))
-    assert engine.views.ar_aging(as_of=44) == ((0, 0), (2, 65000), (0, 0), (0, 0))
-    assert engine.views.payers() == ["ACME"]
+    assert engine.views.aging(as_of=30) == ((1, 25000), (0, 0), (0, 0), (0, 0))
+    assert engine.views.aging(as_of=44) == ((0, 0), (2, 65000), (0, 0), (0, 0))
+    assert engine.views.groups() == ["ACME"]
     assert engine.views.months() == [MARCH]
 
 
@@ -153,7 +153,7 @@ def test_worked_example_from_design(tmp_path: Path) -> None:
 def test_generated_claims_match_oracle(tmp_path: Path, seed: int) -> None:
     """The realistic generator at the full default calendar, against the oracle."""
     domain = Domain(epoch=date(2025, 1, 1))
-    arrived = generate(GenConfig(domain=domain, seed=seed, claims=400))
+    arrived = generate(GenConfig(domain=domain, seed=seed, entities=400))
     engine = Engine(tmp_path, domain)
     known: dict[str, Event] = {}
     checkpoints = {len(arrived) // 3, 2 * len(arrived) // 3, len(arrived)}
@@ -170,16 +170,40 @@ def test_generated_claims_match_oracle(tmp_path: Path, seed: int) -> None:
 
 
 def test_latest_amend_wins_whatever_the_arrival_order(tmp_path: Path) -> None:
-    submit = Event("X", Kind.SUBMIT, 2, payer="P", billed_cents=100)
+    opened = Event("X", Kind.OPEN, 2, group="P", amount_cents=100)
     early = Event(
-        "X", Kind.AMEND, 5, target=submit.event_id, amended_day=2, payer="P", billed_cents=7
+        "X", Kind.AMEND, 5, target=opened.event_id, amended_day=2, group="P", amount_cents=7
     )
     late = Event(
-        "X", Kind.AMEND, 9, target=submit.event_id, amended_day=2, payer="P", billed_cents=9
+        "X", Kind.AMEND, 9, target=opened.event_id, amended_day=2, group="P", amount_cents=9
     )
     for n, order in enumerate(
-        ([submit, early, late], [late, submit, early], [early, late, submit])
+        ([opened, early, late], [late, opened, early], [early, late, opened])
     ):
         engine = _run(tmp_path / str(n), order)
-        assert engine.views.ar_aging(as_of=3) == ((1, 9), (0, 0), (0, 0), (0, 0))
+        assert engine.views.aging(as_of=3) == ((1, 9), (0, 0), (0, 0), (0, 0))
+        engine.close()
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        (Kind.OPEN, Kind.SETTLE, Kind.REVERSE),
+        (Kind.OPEN, Kind.REJECT, Kind.SETTLE),
+        (Kind.OPEN, Kind.REJECT, Kind.CONTEST, Kind.SETTLE, Kind.REVERSE),
+        (Kind.SETTLE, Kind.REVERSE, Kind.OPEN),
+    ],
+)
+def test_same_day_events_follow_the_lifecycle_order(
+    tmp_path: Path, kinds: tuple[Kind, ...]
+) -> None:
+    """Events on one day sort OPEN, REJECT, CONTEST, SETTLE, REVERSE, in any arrival order."""
+    events = [Event("X", k, 3, group="P" if k is Kind.OPEN else "", amount_cents=5) for k in kinds]
+    for n, order in enumerate((events, events[::-1])):
+        engine = _run(tmp_path / str(n), order)
+        for v in DAYS:
+            assert engine.views.snapshot(v) == oracle.snapshot(events, DOMAIN, v)
+        if Kind.REVERSE in kinds:  # the reversal always lands last, so nothing stays settled
+            assert engine.views.settled_count("P") == 0
+            assert engine.views.aging(as_of=3) == ((1, 5), (0, 0), (0, 0), (0, 0))
         engine.close()

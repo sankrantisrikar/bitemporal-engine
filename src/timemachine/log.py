@@ -1,6 +1,6 @@
 """The append-only event log. One SQLite file. It is the only durable truth.
 
-It also serves as the claim store: the engine reads one claim's events through an index
+It also serves as the entity store: the engine reads one entity's events through an index
 instead of keeping them in memory.
 """
 
@@ -11,20 +11,20 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from claims_engine.events import Event
-from claims_engine.faults import NO_FAULTS, Faults
+from timemachine.events import Event
+from timemachine.faults import NO_FAULTS, Faults
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
   seq         INTEGER PRIMARY KEY,
   event_id    TEXT NOT NULL UNIQUE,
-  claim_id    TEXT NOT NULL,
+  entity_id    TEXT NOT NULL,
   valid_day   INTEGER NOT NULL,
   system_time INTEGER NOT NULL,
   body        BLOB NOT NULL,
   chain       BLOB NOT NULL
 );
-CREATE INDEX IF NOT EXISTS events_by_claim ON events (claim_id, seq);
+CREATE INDEX IF NOT EXISTS events_by_entity ON events (entity_id, seq);
 """
 
 GENESIS = b"\x00" * 32
@@ -81,7 +81,7 @@ class EventLog:
                     (
                         seq,
                         event.event_id,
-                        event.claim_id,
+                        event.entity_id,
                         event.valid_day,
                         stamp,
                         event.body,
@@ -109,19 +109,28 @@ class EventLog:
         for seq, body in rows:
             yield seq, Event.from_body(body)
 
-    def read_by_claim(self, upto_seq: int) -> Iterator[tuple[str, bytes]]:
-        """(claim_id, body) for all events up to upto_seq, grouped by claim. O(n)."""
+    def read_timed(self, after_seq: int, upto_seq: int) -> Iterator[tuple[int, int, Event]]:
+        """Like read, with each event's system_time. O(log n + rows)."""
         rows = self._conn.execute(
-            "SELECT claim_id, body FROM events WHERE seq <= ? ORDER BY claim_id, seq",
+            "SELECT seq, system_time, body FROM events WHERE seq > ? AND seq <= ? ORDER BY seq",
+            (after_seq, upto_seq),
+        )
+        for seq, system_time, body in rows:
+            yield seq, system_time, Event.from_body(body)
+
+    def read_by_entity(self, upto_seq: int) -> Iterator[tuple[str, bytes]]:
+        """(entity_id, body) for all events up to upto_seq, grouped by entity. O(n)."""
+        rows = self._conn.execute(
+            "SELECT entity_id, body FROM events WHERE seq <= ? ORDER BY entity_id, seq",
             (upto_seq,),
         )
         yield from rows
 
-    def claim_events(self, claim_id: str, upto_seq: int) -> list[Event]:
-        """One claim's events with seq <= upto_seq, in arrival order. O(log n + k)."""
+    def entity_events(self, entity_id: str, upto_seq: int) -> list[Event]:
+        """One entity's events with seq <= upto_seq, in arrival order. O(log n + k)."""
         rows = self._conn.execute(
-            "SELECT body FROM events WHERE claim_id = ? AND seq <= ? ORDER BY seq",
-            (claim_id, upto_seq),
+            "SELECT body FROM events WHERE entity_id = ? AND seq <= ? ORDER BY seq",
+            (entity_id, upto_seq),
         )
         return [Event.from_body(body) for (body,) in rows]
 

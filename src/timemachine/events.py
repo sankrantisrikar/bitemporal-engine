@@ -14,16 +14,16 @@ from datetime import date, timedelta
 
 
 class Kind(enum.Enum):
-    SUBMIT = "SUBMIT"
-    DENY = "DENY"
-    APPEAL = "APPEAL"
-    PAY = "PAY"
+    OPEN = "OPEN"
+    REJECT = "REJECT"
+    CONTEST = "CONTEST"
+    SETTLE = "SETTLE"
     REVERSE = "REVERSE"
     AMEND = "AMEND"
     VOID = "VOID"
 
 
-BUSINESS_KINDS = frozenset({Kind.SUBMIT, Kind.DENY, Kind.APPEAL, Kind.PAY, Kind.REVERSE})
+BUSINESS_KINDS = frozenset({Kind.OPEN, Kind.REJECT, Kind.CONTEST, Kind.SETTLE, Kind.REVERSE})
 
 
 class InvalidEvent(ValueError):
@@ -36,11 +36,11 @@ class Domain:
 
     epoch: date
     days: int = 1024
-    dtp_cap: int = 256
+    dts_cap: int = 256
 
     def __post_init__(self) -> None:
-        if self.days < 1 or self.dtp_cap < 1:
-            raise ValueError("days and dtp_cap must be positive")
+        if self.days < 1 or self.dts_cap < 1:
+            raise ValueError("days and dts_cap must be positive")
 
     def month_of(self, day: int) -> int:
         """Month number (year * 12 + month - 1) of a day in the domain. O(1)."""
@@ -69,17 +69,17 @@ class Event:
 
     valid_day: the day the fact became true. For AMEND and VOID, the day the source issued
         the correction.
-    payer, billed_cents: set on SUBMIT. On AMEND they are the replacement values.
+    group, amount_cents: set on OPEN. On AMEND they are the replacement values.
     amended_day: AMEND only. The replacement valid_day for the target.
     target: AMEND and VOID only. The event_id being corrected.
     source_ref: a nonce from the source. It separates two real events that look the same.
     """
 
-    claim_id: str
+    entity_id: str
     kind: Kind
     valid_day: int
-    payer: str = ""
-    billed_cents: int = 0
+    group: str = ""
+    amount_cents: int = 0
     amended_day: int = 0
     target: str = ""
     source_ref: str = ""
@@ -90,10 +90,10 @@ class Event:
         body = json.dumps(
             {
                 "amended_day": self.amended_day,
-                "billed_cents": self.billed_cents,
-                "claim_id": self.claim_id,
+                "amount_cents": self.amount_cents,
+                "entity_id": self.entity_id,
                 "kind": self.kind.value,
-                "payer": self.payer,
+                "group": self.group,
                 "source_ref": self.source_ref,
                 "target": self.target,
                 "valid_day": self.valid_day,
@@ -108,11 +108,11 @@ class Event:
     def from_body(body: bytes) -> Event:
         raw = json.loads(body)
         return Event(
-            claim_id=raw["claim_id"],
+            entity_id=raw["entity_id"],
             kind=Kind(raw["kind"]),
             valid_day=raw["valid_day"],
-            payer=raw["payer"],
-            billed_cents=raw["billed_cents"],
+            group=raw["group"],
+            amount_cents=raw["amount_cents"],
             amended_day=raw["amended_day"],
             target=raw["target"],
             source_ref=raw["source_ref"],
@@ -121,14 +121,14 @@ class Event:
 
 def validate(event: Event, domain: Domain) -> None:
     """Reject an event that could never be applied. O(1)."""
-    if not event.claim_id:
-        raise InvalidEvent("claim_id is empty")
+    if not event.entity_id:
+        raise InvalidEvent("entity_id is empty")
     if not 0 <= event.valid_day < domain.days:
         raise InvalidEvent(f"valid_day {event.valid_day} is outside [0, {domain.days})")
-    if event.billed_cents < 0:
-        raise InvalidEvent("billed_cents is negative")
-    if event.kind is Kind.SUBMIT and not event.payer:
-        raise InvalidEvent("SUBMIT needs a payer")
+    if event.amount_cents < 0:
+        raise InvalidEvent("amount_cents is negative")
+    if event.kind is Kind.OPEN and not event.group:
+        raise InvalidEvent("OPEN needs a group")
     if event.kind in (Kind.AMEND, Kind.VOID) and not event.target:
         raise InvalidEvent(f"{event.kind.value} needs a target")
     if event.kind is Kind.AMEND and not 0 <= event.amended_day < domain.days:
