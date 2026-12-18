@@ -115,9 +115,9 @@ export default function App() {
     setAsOfDay(pinned("as_of"));
     setAsKnownDay(Math.max(firstDay, pinned("as_known")));
     setGroup(meta.groups[0] ?? "");
-    // Follow a month that closed about six weeks before the opening day, so its number
-    // is still being restated.
-    const recent = isoDay(meta.epoch, Math.max(0, start - 75)).slice(0, 7);
+    // Follow a month that closed about six weeks before the "as known" day, so its
+    // number is still being restated.
+    const recent = isoDay(meta.epoch, Math.max(0, pinned("as_known") - 75)).slice(0, 7);
     setMonth(meta.months.includes(recent) ? recent : (meta.months[0] ?? ""));
     setCrash(null);
     setExplain(null);
@@ -982,7 +982,7 @@ function BenchChart({ bench, theme }: { bench: Bench | null; theme: Theme }) {
               <th>One update</th>
               <th>DuckDB recompute</th>
               <th>Python recompute</th>
-              <th>Break-even batch against DuckDB</th>
+              <th>Break-even batch</th>
             </tr>
           </thead>
           <tbody>

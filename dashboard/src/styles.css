@@ -438,3 +438,7 @@ thead th {
 #explain {
   grid-column: 1 / -1;
 }
+thead th {
+  white-space: normal;
+  vertical-align: bottom;
+}

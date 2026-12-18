@@ -238,7 +238,9 @@ no tree in another. Skipping zeros makes both give the same bytes.
 
 - **Lateness heatmap.** One SQL `GROUP BY` over the log, cached per head `seq`.
 - **Restatement history of one number.** One forward walk over the log positions asked for,
-  jumping through checkpoints on the way. Cached per head `seq`.
+  jumping through checkpoints on the way. Cached per head `seq`. The API samples the end of
+  each day from the start of the chosen month to 240 days after it, so restatements later
+  than that are not on the chart.
 
 ## 7. Time travel
 

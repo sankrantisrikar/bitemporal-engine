@@ -1,0 +1,143 @@
+{
+  "run_at": "2026-12-18T12:13:25+00:00",
+  "command": "python -m bench.run --sizes 10000,100000,1000000 --out bench/results/results_rerun_to_1m.json",
+  "hardware": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memory_gb": 16,
+    "machine": "arm64",
+    "os": "Darwin 27.0.0",
+    "python": "3.13.5",
+    "sqlite": "3.45.3",
+    "duckdb": "2.0.1"
+  },
+  "conditions": {
+    "dataset": "claims (synthetic)",
+    "calendar_days": 1024,
+    "checkpoint_every": 5000,
+    "build_batch": 1000,
+    "single_updates_timed": 2000,
+    "queries_timed": 200,
+    "sqlite_synchronous": "FULL",
+    "duckdb_timing": "query only, median of 3, events already loaded in memory"
+  },
+  "sizes": [
+    {
+      "events": 11962,
+      "incremental_end_to_end": {
+        "mean_us": 79.05790639051702,
+        "p50_us": 72.750000981614,
+        "p95_us": 98.70898793451488
+      },
+      "incremental_apply_only_mean_us": 33.924762444038066,
+      "state_bytes": 30241600,
+      "log_bytes": 4853760,
+      "recompute_python_s": 0.22780045800027438,
+      "recompute_oracle_s": 0.07827674999134615,
+      "duckdb_export_and_load_s": 0.11849508399609476,
+      "recompute_duckdb_s": 0.014740125014213845,
+      "recompute_duckdb_runs_s": [
+        0.016810125001939014,
+        0.014740125014213845,
+        0.01389074997860007
+      ],
+      "ratio_python_recompute_over_update": 2881.438029423949,
+      "ratio_duckdb_recompute_over_update": 186.44719658275596,
+      "breakeven_batch_vs_duckdb": 186.44719658275596,
+      "query_as_of_live": {
+        "mean_us": 105.31203428399749,
+        "p50_us": 105.41698429733515,
+        "p95_us": 135.41601947508752
+      },
+      "query_time_travel": {
+        "mean_us": 79296.46478951327,
+        "p50_us": 72347.08301257342,
+        "p95_us": 156233.33299299702
+      },
+      "query_time_travel_checkpoint_every": 5000,
+      "recovery_from_checkpoint_s": 0.07566291699185967,
+      "recovery_from_checkpoint_replayed": 1962,
+      "recovery_full_replay_s": 0.351178874989273,
+      "target_events": 10000,
+      "ingest_events_per_second_batched": 14846.101599662907
+    },
+    {
+      "events": 101951,
+      "incremental_end_to_end": {
+        "mean_us": 96.91639775701333,
+        "p50_us": 75.95799979753792,
+        "p95_us": 102.4999946821481
+      },
+      "incremental_apply_only_mean_us": 36.439576169770916,
+      "state_bytes": 31816000,
+      "log_bytes": 41357312,
+      "recompute_python_s": 1.8999492079892661,
+      "recompute_oracle_s": 0.7091898329963442,
+      "duckdb_export_and_load_s": 0.8579775840044022,
+      "recompute_duckdb_s": 0.061936791986227036,
+      "recompute_duckdb_runs_s": [
+        0.06291545799467713,
+        0.061936791986227036,
+        0.05893995799124241
+      ],
+      "ratio_python_recompute_over_update": 19604.001510175578,
+      "ratio_duckdb_recompute_over_update": 639.0744334257408,
+      "breakeven_batch_vs_duckdb": 639.0744334257408,
+      "query_as_of_live": {
+        "mean_us": 175.2628743997775,
+        "p50_us": 175.45800074003637,
+        "p95_us": 219.41697923466563
+      },
+      "query_time_travel": {
+        "mean_us": 95416.53871390736,
+        "p50_us": 94788.0829917267,
+        "p95_us": 162269.95800388977
+      },
+      "query_time_travel_checkpoint_every": 5000,
+      "recovery_from_checkpoint_s": 0.08256462498684414,
+      "recovery_from_checkpoint_replayed": 1951,
+      "recovery_full_replay_s": 3.0076914169767406,
+      "target_events": 100000,
+      "ingest_events_per_second_batched": 15296.068350279069
+    },
+    {
+      "events": 1001958,
+      "incremental_end_to_end": {
+        "mean_us": 104.22948873019777,
+        "p50_us": 77.8749817982316,
+        "p95_us": 105.66599667072296
+      },
+      "incremental_apply_only_mean_us": 37.4583386148034,
+      "state_bytes": 31816000,
+      "log_bytes": 406810624,
+      "recompute_python_s": 18.47899720800342,
+      "recompute_oracle_s": 8.227682166994782,
+      "duckdb_export_and_load_s": 8.093930625007488,
+      "recompute_duckdb_s": 0.17879920799168758,
+      "recompute_duckdb_runs_s": [
+        0.18330137498560362,
+        0.17879920799168758,
+        0.17668570799287409
+      ],
+      "ratio_python_recompute_over_update": 177291.4501752671,
+      "ratio_duckdb_recompute_over_update": 1715.4378302144082,
+      "breakeven_batch_vs_duckdb": 1715.4378302144082,
+      "query_as_of_live": {
+        "mean_us": 178.04312461521477,
+        "p50_us": 177.87498654797673,
+        "p95_us": 222.7500081062317
+      },
+      "query_time_travel": {
+        "mean_us": 99077.89499877254,
+        "p50_us": 96159.79201043956,
+        "p95_us": 169391.45801006816
+      },
+      "query_time_travel_checkpoint_every": 5000,
+      "recovery_from_checkpoint_s": 0.08602845901623368,
+      "recovery_from_checkpoint_replayed": 1958,
+      "recovery_full_replay_s": 30.82712345800246,
+      "target_events": 1000000,
+      "ingest_events_per_second_batched": 11441.37172485524
+    }
+  ]
+}

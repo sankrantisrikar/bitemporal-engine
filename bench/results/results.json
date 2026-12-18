@@ -1,0 +1,182 @@
+{
+  "run_at": "2026-12-18T12:09:36+00:00",
+  "command": "python -m bench.run --sizes 10000,100000,1000000,10000000 --out bench/results/results.json",
+  "hardware": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memory_gb": 16,
+    "machine": "arm64",
+    "os": "Darwin 27.0.0",
+    "python": "3.13.5",
+    "sqlite": "3.45.3",
+    "duckdb": "2.0.1"
+  },
+  "conditions": {
+    "dataset": "claims (synthetic)",
+    "calendar_days": 1024,
+    "checkpoint_every": 5000,
+    "build_batch": 1000,
+    "single_updates_timed": 2000,
+    "queries_timed": 200,
+    "sqlite_synchronous": "FULL",
+    "duckdb_timing": "query only, median of 3, events already loaded in memory"
+  },
+  "sizes": [
+    {
+      "events": 11962,
+      "incremental_end_to_end": {
+        "mean_us": 88.62342726206407,
+        "p50_us": 75.74999472126365,
+        "p95_us": 129.41600289195776
+      },
+      "incremental_apply_only_mean_us": 38.293748568894415,
+      "state_bytes": 30241600,
+      "log_bytes": 4853760,
+      "recompute_python_s": 0.22961920802481472,
+      "recompute_oracle_s": 0.07890558301005512,
+      "duckdb_export_and_load_s": 0.1203777079936117,
+      "recompute_duckdb_s": 0.014322000002721325,
+      "recompute_duckdb_runs_s": [
+        0.017047875007847324,
+        0.014322000002721325,
+        0.013336292002350092
+      ],
+      "ratio_python_recompute_over_update": 2590.953826980972,
+      "ratio_duckdb_recompute_over_update": 161.6051245724274,
+      "breakeven_batch_vs_duckdb": 161.6051245724274,
+      "query_as_of_live": {
+        "mean_us": 104.76576004293747,
+        "p50_us": 105.25001562200487,
+        "p95_us": 136.5409989375621
+      },
+      "query_time_travel": {
+        "mean_us": 86316.05458038393,
+        "p50_us": 77841.58299909905,
+        "p95_us": 169025.74998675846
+      },
+      "query_time_travel_checkpoint_every": 5000,
+      "recovery_from_checkpoint_s": 0.07460825002635829,
+      "recovery_from_checkpoint_replayed": 1962,
+      "recovery_full_replay_s": 0.35502241700305603,
+      "target_events": 10000,
+      "ingest_events_per_second_batched": 14536.442818257088
+    },
+    {
+      "events": 101951,
+      "incremental_end_to_end": {
+        "mean_us": 96.13606573839206,
+        "p50_us": 75.7500238250941,
+        "p95_us": 102.33299690298736
+      },
+      "incremental_apply_only_mean_us": 36.36282574393042,
+      "state_bytes": 31816000,
+      "log_bytes": 41357312,
+      "recompute_python_s": 1.8314209590025712,
+      "recompute_oracle_s": 0.735201750008855,
+      "duckdb_export_and_load_s": 0.8813314590079244,
+      "recompute_duckdb_s": 0.0625462919997517,
+      "recompute_duckdb_runs_s": [
+        0.06443987498641945,
+        0.0625462919997517,
+        0.061646124988328665
+      ],
+      "ratio_python_recompute_over_update": 19050.300685138092,
+      "ratio_duckdb_recompute_over_update": 650.6017436781143,
+      "breakeven_batch_vs_duckdb": 650.6017436781143,
+      "query_as_of_live": {
+        "mean_us": 173.19929407676682,
+        "p50_us": 173.62498329021037,
+        "p95_us": 219.000008655712
+      },
+      "query_time_travel": {
+        "mean_us": 97445.46168542001,
+        "p50_us": 96087.70802151412,
+        "p95_us": 166160.66597634926
+      },
+      "query_time_travel_checkpoint_every": 5000,
+      "recovery_from_checkpoint_s": 0.08262629099772312,
+      "recovery_from_checkpoint_replayed": 1951,
+      "recovery_full_replay_s": 2.998710874991957,
+      "target_events": 100000,
+      "ingest_events_per_second_batched": 15428.987606137409
+    },
+    {
+      "events": 1001958,
+      "incremental_end_to_end": {
+        "mean_us": 104.33476106845774,
+        "p50_us": 77.50000804662704,
+        "p95_us": 105.37498746998608
+      },
+      "incremental_apply_only_mean_us": 37.131491346680484,
+      "state_bytes": 31816000,
+      "log_bytes": 406810624,
+      "recompute_python_s": 18.13970316699124,
+      "recompute_oracle_s": null,
+      "duckdb_export_and_load_s": 9.124343000003137,
+      "recompute_duckdb_s": 0.21648266701959074,
+      "recompute_duckdb_runs_s": [
+        0.18230541699449532,
+        0.23333808401366696,
+        0.21648266701959074
+      ],
+      "ratio_python_recompute_over_update": 173860.59048037822,
+      "ratio_duckdb_recompute_over_update": 2074.8853479191735,
+      "breakeven_batch_vs_duckdb": 2074.8853479191735,
+      "query_as_of_live": {
+        "mean_us": 197.14745547389612,
+        "p50_us": 194.74999862723053,
+        "p95_us": 261.7080172058195
+      },
+      "query_time_travel": {
+        "mean_us": 99001.17001423496,
+        "p50_us": 97201.91700034775,
+        "p95_us": 171547.66601743177
+      },
+      "query_time_travel_checkpoint_every": 5000,
+      "recovery_from_checkpoint_s": 0.08582558398484252,
+      "recovery_from_checkpoint_replayed": 1958,
+      "recovery_full_replay_s": null,
+      "target_events": 1000000,
+      "ingest_events_per_second_batched": 11219.520931231917
+    },
+    {
+      "events": 10001965,
+      "incremental_end_to_end": {
+        "mean_us": 125.60498795937747,
+        "p50_us": 83.45799869857728,
+        "p95_us": 287.79200511053205
+      },
+      "incremental_apply_only_mean_us": 39.47607806170449,
+      "state_bytes": 31816000,
+      "log_bytes": 4069400576,
+      "recompute_python_s": 230.30512437497964,
+      "recompute_oracle_s": null,
+      "duckdb_export_and_load_s": 116.48912966699572,
+      "recompute_duckdb_s": 2.680106749990955,
+      "recompute_duckdb_runs_s": [
+        2.6071278330055065,
+        3.314140625006985,
+        2.680106749990955
+      ],
+      "ratio_python_recompute_over_update": 1833566.7087477748,
+      "ratio_duckdb_recompute_over_update": 21337.582157626905,
+      "breakeven_batch_vs_duckdb": 21337.582157626905,
+      "query_as_of_live": {
+        "mean_us": 207.24411515402608,
+        "p50_us": 191.79200171492994,
+        "p95_us": 243.20799275301397
+      },
+      "query_time_travel": {
+        "mean_us": 140885.41598044685,
+        "p50_us": 147876.41700240783,
+        "p95_us": 236409.66601669788
+      },
+      "query_time_travel_checkpoint_every": 5000,
+      "recovery_from_checkpoint_s": 0.1067603749979753,
+      "recovery_from_checkpoint_replayed": 1965,
+      "recovery_full_replay_s": null,
+      "target_events": 10000000,
+      "ingest_events_per_second_batched": 9115.578084555196
+    }
+  ]
+}
