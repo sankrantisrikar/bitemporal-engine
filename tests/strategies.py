@@ -28,7 +28,11 @@ _KINDS = (
     Kind.AMEND,
     Kind.VOID,
 )
-_DAYS = st.integers(0, DOMAIN.days - 1)
+# Half the days come from the first week. Same-day collisions and tight orderings are where
+# the rules are easiest to get wrong, and uniform days over the calendar rarely produce them.
+_DAYS = st.one_of(st.integers(0, 6), st.integers(0, DOMAIN.days - 1))
+# Most events land on claim A, so one claim often has a long, tangled history.
+_CLAIM = st.sampled_from(("A", "A", "A", "B", "C"))
 
 
 @st.composite
@@ -40,9 +44,14 @@ def histories(draw: st.DrawFn, max_events: int = 12) -> list[Event]:
         kind = draw(st.sampled_from(_KINDS))
         target = ""
         if kind in (Kind.AMEND, Kind.VOID):
-            target = draw(st.sampled_from([e.event_id for e in events] + ["missing"]))
+            # Prefer recent events as targets, so several corrections pile onto one event.
+            ids = [e.event_id for e in events if e.kind not in (Kind.AMEND, Kind.VOID)]
+            # Re-use the targets of earlier amends, so two amends compete for one event.
+            amended = [e.target for e in events if e.kind is Kind.AMEND]
+            every = [e.event_id for e in events]
+            target = draw(st.sampled_from([*amended, *ids[-3:], *ids, *every, "missing"]))
         event = Event(
-            claim_id=draw(st.sampled_from(CLAIMS)),
+            claim_id=draw(_CLAIM),
             kind=kind,
             valid_day=draw(_DAYS),
             payer=draw(st.sampled_from(PAYERS)) if kind in (Kind.SUBMIT, Kind.AMEND) else "",
