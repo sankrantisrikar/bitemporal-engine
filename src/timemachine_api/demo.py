@@ -38,8 +38,9 @@ def seed(data_dir: Path, entities: int = ENTITIES) -> None:
 def main() -> None:
     data_dir = Path(os.environ.get("TM_DATA", "data"))
     static_dir = Path(os.environ.get("TM_STATIC", "dashboard/dist"))
+    bench_dir = Path(os.environ.get("TM_BENCH", "bench/results"))
     seed(data_dir)
-    app = create_app(data_dir, static_dir)
+    app = create_app(data_dir, static_dir, bench_dir)
     host = os.environ.get("TM_HOST", "127.0.0.1")
     uvicorn.run(app, host=host, port=int(os.environ.get("TM_PORT", "8000")))
 

@@ -1,3 +1,5 @@
+import { REPLAY, replayed } from "./replay";
+
 export type DatasetMeta = {
   key: string;
   title: string;
@@ -122,34 +124,158 @@ export type CrashReport = {
   mismatches: number[];
 };
 
-async function get<T>(path: string, params: Record<string, string | number> = {}): Promise<T> {
-  const query = new URLSearchParams(
-    Object.entries(params).map(([k, v]) => [k, String(v)]),
-  ).toString();
-  const response = await fetch(query ? `${path}?${query}` : path);
+export type EntityState = {
+  status: string;
+  group: string;
+  amount_cents: number;
+  open_date: string | null;
+  first_decision: string | null;
+  settled_date: string | null;
+};
+export type Arrived = {
+  seq: number;
+  system_time: string;
+  entity_id: string;
+  kind: string;
+  valid_date: string;
+  lag_days: number;
+  label: string;
+};
+export type ChangedRow = {
+  entity_id: string;
+  before: EntityState;
+  after: EntityState;
+  arrived: Arrived[];
+};
+export type Changes = {
+  as_of: string;
+  from_seq: number;
+  to_seq: number;
+  total: number;
+  moves: { before: string; after: string; count: number }[];
+  rows: ChangedRow[];
+};
+
+export type Fate =
+  | "counts"
+  | "amended"
+  | "voided"
+  | "later"
+  | "waiting"
+  | "no_effect"
+  | "not_arrived";
+export type TraceEvent = Arrived & {
+  event_id: string;
+  group: string;
+  amount_cents: number;
+  amended_date: string | null;
+  target_seq: number | null;
+  then: Fate;
+  now: Fate;
+};
+export type Trace = {
+  entity_id: string;
+  as_of: string;
+  from_seq: number;
+  to_seq: number;
+  before: EntityState;
+  after: EntityState;
+  events: TraceEvent[];
+};
+
+export type Plane = {
+  day_bin: number;
+  cells: { valid_day: number; arrival_day: number; count: number }[];
+};
+export type IngestResult = {
+  elapsed_us: number;
+  stored: number;
+  duplicates: number;
+  head_seq: number;
+};
+export type Recompute = { events: number; elapsed_us: number; matches_live_views: boolean };
+
+export type RefreshCase = {
+  refresh_s: { median: number; min: number; max: number };
+  ingest_median_s: number;
+  answer_median_s: number;
+  peak_rss_mb: number;
+  disk_mb: number;
+  rounds: number;
+};
+export type RefreshBench =
+  | { available: false }
+  | {
+      available: true;
+      run_at: string;
+      hardware: { cpu: string; cores: number; memory_gb: number | null };
+      sizes: {
+        events: number;
+        cases: {
+          batch: number;
+          duckdb_over_engine: number;
+          engine: RefreshCase;
+          duckdb: RefreshCase;
+        }[];
+      }[];
+    };
+
+export type NewEvent = {
+  entity_id: string;
+  kind: string;
+  valid_date: string;
+  group?: string;
+  amount_cents?: number;
+  amended_date?: string;
+  target?: string;
+  source_ref?: string;
+};
+
+type Params = Record<string, string | number>;
+
+function address(path: string, params: Params = {}): string {
+  const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  return query.size > 0 ? `${path}?${query}` : path;
+}
+
+async function send<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<T> {
+  if (REPLAY) return replayed<T>(method, url);
+  const response = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!response.ok) {
-    throw new Error(`${path} answered ${response.status}`);
+    const detail = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    const reason = typeof detail?.detail === "string" ? `: ${detail.detail}` : "";
+    throw new Error(`${url.split("?")[0]} answered ${response.status}${reason}`);
   }
   return (await response.json()) as T;
 }
+
+const get = <T>(path: string, params?: Params) => send<T>("GET", address(path, params));
+
+export type Window = { from_known: string; to_known: string; as_of: string };
 
 export const api = {
   datasets: () => get<DatasetMeta[]>("/api/datasets"),
   views: (key: string, asOf: string, asKnown: string) =>
     get<Views>(`/api/${key}/views`, { as_of: asOf, as_known: asKnown }),
-  restatement: (key: string, group: string, month: string) =>
-    get<RestatementRow[]>(`/api/${key}/restatement`, { group, month, points: 80 }),
-  explain: (key: string, params: Record<string, string | number>) =>
-    get<Explain>(`/api/${key}/explain`, params),
+  restatement: (key: string, group: string, month: string, asOf: string) =>
+    get<RestatementRow[]>(`/api/${key}/restatement`, { group, month, as_of: asOf, points: 120 }),
+  explain: (key: string, params: Params) => get<Explain>(`/api/${key}/explain`, params),
+  changes: (key: string, group: string, month: string, window: Window) =>
+    get<Changes>(`/api/${key}/changes`, { group, month, limit: 200, ...window }),
+  entity: (key: string, id: string, window: Window) =>
+    get<Trace>(`/api/${key}/entity/${encodeURIComponent(id)}`, window),
+  plane: (key: string) => get<Plane>(`/api/${key}/plane`),
   lateness: (key: string, asKnown: string) =>
     get<Lateness>(`/api/${key}/lateness`, { as_known: asKnown }),
   metrics: (key: string) => get<Metrics>(`/api/${key}/metrics`),
   bench: () => get<Bench>("/api/bench"),
-  crash: async (key: string): Promise<CrashReport> => {
-    const response = await fetch(`/api/${key}/crash`, { method: "POST" });
-    if (!response.ok) {
-      throw new Error(`The crash test answered ${response.status}`);
-    }
-    return (await response.json()) as CrashReport;
-  },
+  refreshBench: () => get<RefreshBench>("/api/bench/refresh"),
+  crash: (key: string) => send<CrashReport>("POST", `/api/${key}/crash`),
+  recompute: (key: string) => send<Recompute>("POST", `/api/${key}/recompute`),
+  ingest: (key: string, events: NewEvent[], systemTime: string) =>
+    send<IngestResult>("POST", `/api/${key}/events`, { events, system_time: systemTime }),
 };

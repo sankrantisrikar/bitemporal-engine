@@ -9,6 +9,9 @@ export type Theme = {
   muted: string;
   grid: string;
   surface: string;
+  then: string;
+  now: string;
+  systems: string[]; // never the then and now hues, which already mean something
 };
 
 const LIGHT: Theme = {
@@ -19,6 +22,9 @@ const LIGHT: Theme = {
   muted: "#5b6472",
   grid: "#e3e6ea",
   surface: "#ffffff",
+  then: "#c9500f",
+  now: "#1b64be",
+  systems: ["#6a4ce2", "#00b894", "#f2a600"],
 };
 
 const DARK: Theme = {
@@ -29,6 +35,9 @@ const DARK: Theme = {
   muted: "#9aa2ae",
   grid: "#2c323b",
   surface: "#191d23",
+  then: "#f0874b",
+  now: "#6aabf1",
+  systems: ["#9887ef", "#00a888", "#d28e05"],
 };
 
 export function useTheme(): Theme {
@@ -75,6 +84,9 @@ export function Figure({
       height,
       style: { background: "transparent", fontFamily: "inherit", fontSize: "12px" },
     });
+    // Plot labels its groups, which have no role that allows a label. The figure's own label
+    // and the table view carry the meaning.
+    for (const part of figure.querySelectorAll("g[aria-label]")) part.removeAttribute("aria-label");
     figure.setAttribute("role", "img");
     figure.setAttribute("aria-label", label);
     node.replaceChildren(figure);
@@ -107,7 +119,7 @@ export function DataTable({
   return (
     <details className="table-view">
       <summary>Show as table</summary>
-      <div className="table-scroll">
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="Chart data">
         <table>
           <thead>
             <tr>
@@ -131,22 +143,30 @@ export function DataTable({
   );
 }
 
+export function Empty({ children }: { children: string }) {
+  return <p className="empty">{children}</p>;
+}
+
+export function axis() {
+  return { tickSize: 0, labelArrow: "none" as const };
+}
+
 export function Panel({
   id,
   title,
   note,
-  active,
+  wide,
   children,
 }: {
   id: string;
   title: string;
   note?: ReactNode;
-  active: boolean;
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section id={id} className={active ? "panel panel-active" : "panel"}>
-      <h2>{title}</h2>
+    <section id={id} className={wide ? "panel wide" : "panel"} aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>{title}</h2>
       {note ? <p className="note">{note}</p> : null}
       {children}
     </section>

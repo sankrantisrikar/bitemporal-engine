@@ -1,53 +1,44 @@
-import * as Plot from "@observablehq/plot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type Bench,
+  type Changes,
   type CrashReport,
   type DatasetMeta,
   type Explain,
   type Lateness,
   type Metrics,
+  type Plane,
+  type Recompute,
+  type RefreshBench,
   type RestatementRow,
+  type Trace,
   type Views,
+  type Window,
 } from "./api";
-import { DataTable, Figure, Legend, Panel, type Theme, useTheme } from "./chart";
-import { buildStory, STORY_SECONDS, type Step } from "./story";
+import { Empty, Panel, useTheme } from "./chart";
+import { ChangedRows, ExplainView, RestatementChart } from "./compare";
+import { buildDemo, type DemoControls, type DemoStep, retractable, type Tab } from "./demo";
+import { BenchChart, CrashView, Health, RefreshChart } from "./engine-panels";
+import { dayOf, endOfDay, isoDay, longDate, monthName, pct, seconds, whole } from "./format";
+import { TimePlane } from "./plane";
+import { loadRecording, REPLAY, rewind } from "./replay";
+import { AgingChart, LatenessChart, RejectionChart, SettleChart } from "./reports";
+import { CorrectionForm, type Draft, type Sent, TraceView } from "./trace";
 
-const DAY_MS = 86_400_000;
+const START_DAY = 300;
 const BUCKETS = ["0-30", "31-60", "61-90", "90+"];
-const DEFAULT_DAY = 300;
-const LABEL_ORDER = ["late arrival", "correction", "retraction", "reversal", "on time"];
+const SWEEP_STOPS = 8;
+const SWEEP_MS = 520;
+const REPO = "https://github.com/sankrantisrikar/claims-time-machine";
+const TABS: { key: Tab; name: string }[] = [
+  { key: "compare", name: "Compare" },
+  { key: "trace", name: "Trace a record" },
+  { key: "reports", name: "Reports" },
+  { key: "engine", name: "Engine" },
+];
 
-const pct = (rate: number | null) => (rate === null ? "none yet" : `${(rate * 100).toFixed(1)}%`);
-const whole = new Intl.NumberFormat("en-US");
-const money = (cents: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(cents / 100);
-const signed = (n: number) => (n > 0 ? `+${whole.format(n)}` : whole.format(n));
-const megabytes = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`;
-
-function isoDay(epoch: string, day: number): string {
-  return new Date(Date.parse(epoch) + day * DAY_MS).toISOString().slice(0, 10);
-}
-function endOfDay(epoch: string, day: number): string {
-  return new Date(Date.parse(epoch) + (day + 1) * DAY_MS - 1).toISOString();
-}
-function dayOf(epoch: string, when: string): number {
-  return Math.floor((Date.parse(when) - Date.parse(epoch)) / DAY_MS);
-}
-function longDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 function useDebounced<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
@@ -58,139 +49,186 @@ function useDebounced<T>(value: T, ms: number): T {
   return settled;
 }
 
-function seconds(value: number): string {
-  if (value < 0.001) return `${(value * 1e6).toFixed(0)} µs`;
-  if (value < 1) return `${(value * 1e3).toFixed(1)} ms`;
-  return `${value.toFixed(1)} s`;
+/** Load something whenever its inputs change. The last good value stays up while it loads. */
+function useLoaded<T>(load: (() => Promise<T>) | null, fail: (e: unknown) => void) {
+  const [value, setValue] = useState<T | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!load) return;
+    let stale = false;
+    setBusy(true);
+    load()
+      .then((v) => !stale && setValue(v))
+      .catch((e) => !stale && fail(e))
+      .finally(() => !stale && setBusy(false));
+    return () => {
+      stale = true;
+    };
+  }, [load, fail]);
+  return { value, busy, clear: useCallback(() => setValue(null), []) };
 }
 
 export default function App() {
   const theme = useTheme();
+  const query = useMemo(() => new URLSearchParams(window.location.search), []);
   const [metas, setMetas] = useState<DatasetMeta[]>([]);
-  const [key, setKey] = useState(
-    () => new URLSearchParams(window.location.search).get("dataset") ?? "claims",
-  );
-  const [asOfDay, setAsOfDay] = useState<number | null>(null);
-  const [asKnownDay, setAsKnownDay] = useState<number | null>(null);
+  const [key, setKey] = useState(() => query.get("dataset") ?? "claims");
+  const [tab, setTab] = useState<Tab>(() => TABS.find((t) => t.key === query.get("tab"))?.key ?? "compare");
+  const [clocks, setClocks] = useState<{ asOf: number; then: number; now: number } | null>(null);
   const [group, setGroup] = useState("");
   const [month, setMonth] = useState("");
   const [metric, setMetric] = useState("rejection");
   const [bucket, setBucket] = useState(3);
-  const [windowDays, setWindowDays] = useState(30);
-  const [views, setViews] = useState<Views | null>(null);
-  const [restatement, setRestatement] = useState<RestatementRow[]>([]);
-  const [explain, setExplain] = useState<Explain | null>(null);
-  const [lateness, setLateness] = useState<Lateness | null>(null);
+  const [reportSide, setReportSide] = useState<"then" | "now">("now");
+  const [claim, setClaim] = useState("");
+  const [lookup, setLookup] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<Sent | null>(null);
+  const [recomputed, setRecomputed] = useState<Recompute | null>(null);
+  const [recomputing, setRecomputing] = useState(false);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
-  const [bench, setBench] = useState<Bench | null>(null);
   const [crash, setCrash] = useState<CrashReport | null>(null);
   const [crashing, setCrashing] = useState(false);
+  const [sweeping, setSweeping] = useState(false);
   const [error, setError] = useState("");
-  const [storyAt, setStoryAt] = useState<number | null>(null);
-  const [activePanel, setActivePanel] = useState("");
-  const [caption, setCaption] = useState("");
+  const [recordedAt, setRecordedAt] = useState("");
 
   const meta = metas.find((m) => m.key === key);
   const firstDay = meta?.first_system_time ? dayOf(meta.epoch, meta.first_system_time) : 0;
   const lastDay = meta?.last_system_time ? dayOf(meta.epoch, meta.last_system_time) : 0;
-
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
 
+  const loadMetas = useCallback(() => api.datasets().then(setMetas), []);
   useEffect(() => {
-    api.datasets().then(setMetas).catch(fail);
-    api.bench().then(setBench).catch(fail);
-  }, [fail]);
+    loadMetas().catch(fail);
+    if (REPLAY) loadRecording().then((r) => setRecordedAt(r.recorded_at)).catch(fail);
+  }, [loadMetas, fail]);
 
-  // A new dataset resets both clocks to "now" and picks a cell to follow.
+  // A new dataset resets the clocks and picks a number that is still being restated: a month
+  // that closed about six weeks before the starting day. A link can pin the clocks with
+  // ?as_of=<day>&as_known=<day>.
   useEffect(() => {
     if (!meta) return;
-    // Open partway through the stream, where numbers are still moving. A link can pin
-    // both clocks with ?as_of=<day>&as_known=<day>.
-    const query = new URLSearchParams(window.location.search);
-    const start = Math.min(lastDay, DEFAULT_DAY);
-    const pinned = (name: string) => {
-      const value = Number(query.get(name) ?? NaN);
-      return Number.isFinite(value) ? Math.max(0, Math.min(lastDay, value)) : start;
+    const start = Math.min(lastDay, START_DAY);
+    const pinned = (name: string, low: number) => {
+      const raw = query.get(name);
+      const value = raw === null ? NaN : Number(raw);
+      return Number.isFinite(value) ? Math.max(low, Math.min(lastDay, Math.round(value))) : start;
     };
-    setAsOfDay(pinned("as_of"));
-    setAsKnownDay(Math.max(firstDay, pinned("as_known")));
-    setGroup(meta.groups[0] ?? "");
-    // Follow a month that closed about six weeks before the "as known" day, so its
-    // number is still being restated.
-    const recent = isoDay(meta.epoch, Math.max(0, pinned("as_known") - 75)).slice(0, 7);
+    const then = pinned("as_known", firstDay);
+    setClocks({ asOf: pinned("as_of", 0), then, now: lastDay });
+    const recent = isoDay(meta.epoch, Math.max(0, then - 75)).slice(0, 7);
     setMonth(meta.months.includes(recent) ? recent : (meta.months[0] ?? ""));
+    setGroup(meta.groups[0] ?? "");
+    setClaim("");
+    setSent(null);
     setCrash(null);
-    setExplain(null);
+    setRecomputed(null);
     // Only when the dataset itself changes.
   }, [meta?.key]);
 
-  const asOf = useDebounced(asOfDay, 90);
-  const asKnown = useDebounced(asKnownDay, 90);
+  /** Move a clock. "Then" can never be after "now". */
+  const move = useCallback(
+    (line: "asOf" | "then" | "now", day: number) =>
+      setClocks((c) => {
+        if (!c) return c;
+        if (line === "asOf") return { ...c, asOf: Math.max(0, Math.min(lastDay, day)) };
+        if (line === "then") return { ...c, then: Math.max(firstDay, Math.min(c.now, day)) };
+        return { ...c, now: Math.max(c.then, Math.min(lastDay, day)) };
+      }),
+    [firstDay, lastDay],
+  );
+
+  const settled = useDebounced(clocks, 90);
+  const window_ = useMemo<Window | null>(
+    () =>
+      meta && settled
+        ? {
+            as_of: isoDay(meta.epoch, settled.asOf),
+            from_known: endOfDay(meta.epoch, settled.then),
+            to_known: endOfDay(meta.epoch, settled.now),
+          }
+        : null,
+    [meta, settled],
+  );
+  const ready = meta && window_ && group && month && meta.groups.includes(group) ? { meta, window: window_ } : null;
+
+  // `meta` is a new object after an ingest, so everything below asks again.
+  const then = useLoaded<Views>(
+    useMemo(
+      () => (ready ? () => api.views(ready.meta.key, ready.window.as_of, ready.window.from_known) : null),
+      [ready?.meta, ready?.window.as_of, ready?.window.from_known],
+    ),
+    fail,
+  );
+  const now = useLoaded<Views>(
+    useMemo(
+      () => (ready ? () => api.views(ready.meta.key, ready.window.as_of, ready.window.to_known) : null),
+      [ready?.meta, ready?.window.as_of, ready?.window.to_known],
+    ),
+    fail,
+  );
+  const plane = useLoaded<Plane>(
+    useMemo(() => (meta ? () => api.plane(meta.key) : null), [meta]),
+    fail,
+  );
+  const comparing = ready && tab === "compare" && !sweeping ? ready : null;
+  const restatement = useLoaded<RestatementRow[]>(
+    useMemo(
+      () => (comparing ? () => api.restatement(comparing.meta.key, group, month, comparing.window.as_of) : null),
+      [comparing?.meta, comparing?.window.as_of, group, month],
+    ),
+    fail,
+  );
+  const explain = useLoaded<Explain>(
+    useMemo(
+      () =>
+        comparing ? () => api.explain(comparing.meta.key, { metric, group, month, bucket, ...comparing.window }) : null,
+      [comparing?.meta, comparing?.window, metric, group, month, bucket],
+    ),
+    fail,
+  );
+  const changes = useLoaded<Changes>(
+    useMemo(
+      () => (comparing ? () => api.changes(comparing.meta.key, group, month, comparing.window) : null),
+      [comparing?.meta, comparing?.window, group, month],
+    ),
+    fail,
+  );
+  const tracing = ready && tab === "trace" && claim ? ready : null;
+  const trace = useLoaded<Trace>(
+    useMemo(
+      () => (tracing ? () => api.entity(tracing.meta.key, claim, tracing.window) : null),
+      [tracing?.meta, tracing?.window, claim],
+    ),
+    useCallback(
+      (e: unknown) => {
+        setClaim("");
+        fail(e);
+      },
+      [fail],
+    ),
+  );
+  const reportKnown = ready ? (reportSide === "then" ? ready.window.from_known : ready.window.to_known) : "";
+  const reporting = ready && tab === "reports" ? ready.meta : null;
+  const lateness = useLoaded<Lateness>(
+    useMemo(
+      () => (reporting ? () => api.lateness(reporting.key, reportKnown) : null),
+      [reporting, reportKnown],
+    ),
+    fail,
+  );
+  const bench = useLoaded<Bench>(useMemo(() => (tab === "engine" ? api.bench : null), [tab]), fail);
+  const refresh = useLoaded<RefreshBench>(useMemo(() => (tab === "engine" ? api.refreshBench : null), [tab]), fail);
 
   useEffect(() => {
-    if (!meta || asOf === null || asKnown === null) return;
-    let stale = false;
-    api
-      .views(meta.key, isoDay(meta.epoch, asOf), endOfDay(meta.epoch, asKnown))
-      .then((v) => !stale && setViews(v))
-      .catch(fail);
-    return () => {
-      stale = true;
-    };
-  }, [meta, asOf, asKnown, fail]);
-
-  useEffect(() => {
-    if (!meta || asKnown === null) return;
-    let stale = false;
-    api
-      .lateness(meta.key, endOfDay(meta.epoch, asKnown))
-      .then((v) => !stale && setLateness(v))
-      .catch(fail);
-    return () => {
-      stale = true;
-    };
-  }, [meta, asKnown, fail]);
-
-  useEffect(() => {
-    if (!meta || !group || !month) return;
-    let stale = false;
-    api
-      .restatement(meta.key, group, month)
-      .then((v) => !stale && setRestatement(v))
-      .catch(fail);
-    return () => {
-      stale = true;
-    };
-  }, [meta, group, month, fail]);
-
-  useEffect(() => {
-    if (!meta || asOf === null || asKnown === null || !group || !month) return;
-    let stale = false;
-    const params: Record<string, string | number> = {
-      metric,
-      group,
-      month,
-      bucket,
-      as_of: isoDay(meta.epoch, asOf),
-      from_known: endOfDay(meta.epoch, Math.max(firstDay - 1, asKnown - windowDays)),
-      to_known: endOfDay(meta.epoch, asKnown),
-    };
-    api
-      .explain(meta.key, params)
-      .then((v) => !stale && setExplain(v))
-      .catch(fail);
-    return () => {
-      stale = true;
-    };
-  }, [meta, asOf, asKnown, group, month, metric, bucket, windowDays, firstDay, fail]);
-
-  useEffect(() => {
-    if (!meta) return;
+    if (!meta || tab !== "engine") return;
     const load = () => api.metrics(meta.key).then(setMetrics).catch(fail);
     load();
+    if (REPLAY) return;
     const timer = setInterval(load, 5000);
     return () => clearInterval(timer);
-  }, [meta, fail]);
+  }, [meta, tab, fail]);
 
   const runCrash = useCallback(() => {
     if (!meta) return;
@@ -203,309 +241,686 @@ export default function App() {
       .finally(() => setCrashing(false));
   }, [meta, fail]);
 
-  // ---- the scripted story
+  const runRecompute = useCallback(async () => {
+    if (!meta) return;
+    setRecomputing(true);
+    try {
+      setRecomputed(await api.recompute(meta.key));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setRecomputing(false);
+    }
+  }, [meta, fail]);
 
-  const story = useMemo<Step[]>(() => {
+  /** Write one correction to the log, dated the day after the newest arrival. */
+  const send = useCallback(
+    async (entity: string, draft: Draft, what: string): Promise<number | null> => {
+      if (!meta) return null;
+      const day = lastDay + 1;
+      setSending(true);
+      try {
+        const event = {
+          ...draft,
+          entity_id: entity,
+          valid_date: isoDay(meta.epoch, day),
+          source_ref: `dashboard-${meta.head_seq + 1}`,
+        };
+        const noon = new Date(Date.parse(isoDay(meta.epoch, day)) + 43_200_000).toISOString();
+        const result = await api.ingest(meta.key, [event], noon);
+        setSent({ result, what, entity });
+        setRecomputed(null);
+        await loadMetas();
+        setClocks((c) => c && { ...c, now: day });
+        return day;
+      } catch (e) {
+        fail(e);
+        return null;
+      } finally {
+        setSending(false);
+      }
+    },
+    [meta, lastDay, loadMetas, fail],
+  );
+
+  // ---- the guided demo
+
+  const [step, setStep] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [working, setWorking] = useState(false);
+  // What one run of the demo has done so far, so that going back does not send twice.
+  const run = useRef({ id: 0, lastDay: 0, claim: "", correctedDay: 0 });
+  const locked = REPLAY || step !== null;
+
+  const steps = useMemo<DemoStep[]>(() => {
     if (!meta || !month) return [];
-    const [y, m] = month.split("-").map(Number);
-    const cohortEnd = Date.UTC(y, m, 0); // day 0 of the next month is this month's last day
-    return buildStory({
-      lastDay,
-      cohortEndDay: Math.floor((cohortEnd - Date.parse(meta.epoch)) / DAY_MS),
-      monthLabel: new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", {
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      }),
-      groupName: group,
-      entityNoun: meta.entity_noun,
-      rateLabel: meta.labels.rejection,
+    return buildDemo({
+      entity: meta.entity_noun,
+      rate: meta.labels.rejection.toLowerCase(),
+      group,
+      month: monthName(month),
+      reportDate: longDate(isoDay(meta.epoch, Math.min(START_DAY, run.current.lastDay || lastDay))),
     });
   }, [meta, month, group, lastDay]);
 
-  const storyStart = useRef(0);
-  const storyStep = useRef(-1);
+  // Steps run after renders they themselves cause, so they read the newest values here.
+  const live = useRef({ meta, send, runRecompute, group, month });
+  live.current = { meta, send, runRecompute, group, month };
 
-  const stopStory = useCallback(() => {
-    setStoryAt(null);
-    setActivePanel("");
-    setCaption("");
-  }, []);
+  const goTo = useCallback(
+    async (index: number) => {
+      const target = steps[index];
+      const current = live.current.meta;
+      if (!target || !current) return;
+      const id = ++run.current.id;
+      const state = run.current;
+      const active = () => run.current.id === id;
+      const reportDay = Math.min(START_DAY, state.lastDay);
+      const demoWindow = {
+        as_of: isoDay(current.epoch, reportDay),
+        from_known: endOfDay(current.epoch, reportDay),
+        to_known: endOfDay(current.epoch, state.lastDay),
+      };
+      const showCorrected = () => {
+        if (state.claim) setClaim(state.claim);
+        setClocks({ asOf: reportDay, then: reportDay, now: state.correctedDay || state.lastDay });
+      };
+      const controls: DemoControls = {
+        lastDay: state.lastDay,
+        reportDay,
+        setClocks: (c) => setClocks((old) => old && { ...old, asOf: reportDay, then: reportDay, ...c }),
+        sweepNow: async (from, to) => {
+          setSweeping(true);
+          try {
+            for (let i = 0; i <= SWEEP_STOPS && active(); i++) {
+              const day = Math.round(from + ((to - from) * i) / SWEEP_STOPS);
+              setClocks({ asOf: reportDay, then: reportDay, now: day });
+              await wait(SWEEP_MS);
+            }
+          } finally {
+            setSweeping(false);
+          }
+        },
+        openClaim: async () => {
+          setClocks({ asOf: reportDay, then: reportDay, now: state.lastDay });
+          if (!state.claim) {
+            const reject = current.kinds[1];
+            const { group: g, month: m } = live.current;
+            const { rows } = await api.changes(current.key, g, m, demoWindow);
+            // Undecided apart from one rejection, so retracting it removes one decision.
+            for (const row of rows) {
+              if (row.after.first_decision !== reject || row.after.settled_date) continue;
+              const found = await api.entity(current.key, row.entity_id, demoWindow);
+              if (found.events.filter((e) => e.kind === reject).length === 1 && retractable(found, reject)) {
+                state.claim = row.entity_id;
+                break;
+              }
+            }
+          }
+          if (!state.claim) throw new Error("No rejected record changed in this window. Reset the demo data with make reset-demo.");
+          if (active()) setClaim(state.claim);
+        },
+        sendRetraction: async () => {
+          if (!state.correctedDay && state.claim) {
+            const found = await api.entity(current.key, state.claim, demoWindow);
+            const target = retractable(found, current.kinds[1]);
+            if (target && active()) {
+              const draft = { kind: "VOID", valid_date: "", target: target.event_id };
+              const day = await live.current.send(state.claim, draft, `the retraction of ${target.kind}`);
+              if (day) state.correctedDay = day;
+            }
+          }
+          if (active()) showCorrected();
+        },
+        recompute: () => live.current.runRecompute(),
+        showCorrected,
+      };
+      setError("");
+      setStep(index);
+      setTab(target.tab);
+      setWorking(true);
+      try {
+        await target.run(controls);
+      } catch (e) {
+        fail(e);
+        setPlaying(false);
+      } finally {
+        if (active()) setWorking(false);
+      }
+    },
+    [steps, fail],
+  );
 
-  const startStory = useCallback(() => {
-    storyStart.current = performance.now();
-    storyStep.current = -1;
-    setMetric("rejection");
-    setWindowDays(90);
-    setStoryAt(0);
-  }, []);
-
-  useEffect(() => {
-    if (storyAt === null) return;
-    const timer = setInterval(() => {
-      const elapsed = (performance.now() - storyStart.current) / 1000;
-      if (elapsed >= STORY_SECONDS) {
-        stopStory();
+  const startDemo = useCallback(
+    async (play: boolean) => {
+      if (!meta) return;
+      rewind();
+      try {
+        await loadMetas();
+      } catch (e) {
+        fail(e);
         return;
       }
-      setStoryAt(elapsed);
-      const index = story.findLastIndex((s) => s.at <= elapsed);
-      const step = story[index];
-      if (!step) return;
-      if (index !== storyStep.current) {
-        storyStep.current = index;
-        setActivePanel(step.panel);
-        setCaption(step.caption);
-        if (step.set?.asOf !== undefined) setAsOfDay(step.set.asOf);
-        if (step.set?.asKnown !== undefined) setAsKnownDay(step.set.asKnown);
-        if (step.action === "crash") runCrash();
-        document.getElementById(step.panel)?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-      if (step.sweep) {
-        const t = Math.min(1, (elapsed - step.at) / step.sweep.seconds);
-        const value = Math.round(step.sweep.from + (step.sweep.to - step.sweep.from) * t);
-        (step.sweep.clock === "asOf" ? setAsOfDay : setAsKnownDay)(value);
-      }
-    }, 200);
-    return () => clearInterval(timer);
-    // The ticker owns its own clock. It restarts only when a story starts or stops.
-  }, [storyAt === null, story, runCrash, stopStory]);
+      run.current = { id: run.current.id + 1, lastDay: REPLAY ? run.current.lastDay || lastDay : lastDay, claim: "", correctedDay: 0 };
+      setMetric("rejection");
+      setSent(null);
+      setRecomputed(null);
+      setClaim("");
+      setPlaying(play);
+      void goTo(0);
+    },
+    [meta, lastDay, loadMetas, goTo, fail],
+  );
 
-  // A link with ?story=1 starts the story once the first numbers are on screen.
-  const autoplayed = useRef(false);
+  const stopDemo = useCallback(() => {
+    run.current.id++;
+    setStep(null);
+    setPlaying(false);
+    setWorking(false);
+  }, []);
+
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get("story") === "1";
-    if (wanted && !autoplayed.current && views && story.length > 0) {
-      autoplayed.current = true;
-      startStory();
+    if (step === null || !playing || working) return;
+    if (step >= steps.length - 1) {
+      const timer = setTimeout(() => setPlaying(false), steps[step].seconds * 1000);
+      return () => clearTimeout(timer);
     }
-  }, [views, story, startStory]);
+    const timer = setTimeout(() => void goTo(step + 1), steps[step].seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [step, playing, working, steps, goTo]);
 
-  if (!meta || asOfDay === null || asKnownDay === null) {
+  // Bring the step's subject into view once its tab has rendered.
+  const focus = step === null ? "" : steps[step]?.focus;
+  useEffect(() => {
+    if (!focus) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const timer = setTimeout(() => {
+      const node = document.getElementById(focus);
+      node?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: focus === "question" ? "end" : "start" });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [focus, step, trace.value?.entity_id]);
+
+  useEffect(() => {
+    if (step === null) return;
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && stopDemo();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [step, stopDemo]);
+
+  // A link with ?demo=1 opens the demo, and the replay build always does.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || steps.length === 0 || !clocks) return;
+    if (REPLAY || query.get("demo") === "1" || query.get("story") === "1") {
+      opened.current = true;
+      void startDemo(!REPLAY && query.get("play") !== "0");
+    }
+  }, [steps, clocks, query, startDemo]);
+
+  if (!meta || !clocks) {
     return (
       <main className="page">
-        <h1>Time machine</h1>
-        <p className="lede">{error || "Loading the datasets."}</p>
+        <h1>Temporal Engine</h1>
+        {error ? (
+          <p className="error" role="alert">
+            {error}. Start the engine with make demo, then reload.
+          </p>
+        ) : (
+          <p className="lede" aria-live="polite">
+            Loading the datasets.
+          </p>
+        )}
       </main>
     );
   }
 
-  const asKnownIso = endOfDay(meta.epoch, asKnownDay);
-  const cell = views?.rejection.find((r) => r.group === group && r.month === month);
+  const cellOf = (v: Views | null) => v?.rejection.find((r) => r.group === group && r.month === month) ?? null;
+  const a = cellOf(then.value);
+  const b = cellOf(now.value);
+  const points = a?.rate != null && b?.rate != null ? (b.rate - a.rate) * 100 : null;
+  const same = a && b ? a.rejected === b.rejected && a.decided === b.decided : !a && !b;
+  const reportViews = reportSide === "then" ? then.value : now.value;
+  const openTrace = trace.value?.entity_id === claim ? trace.value : null;
+
+  function open(id: string) {
+    setClaim(id);
+    setSent(null);
+    setError("");
+    setTab("trace");
+  }
 
   return (
-    <main className="page">
+    <main className={step === null ? "page" : "page demo-on"}>
       <header className="masthead">
         <div>
-          <h1>Time machine</h1>
-          <p className="lede">
-            What was true on a day, and what we knew about it at the time. Reported numbers get
-            restated as late events arrive. This engine answers both questions exactly.
-          </p>
-          <p className="synthetic">All data on this page is synthetic.</p>
+          <h1>Temporal Engine</h1>
+          <p className="lede">See what a number was, what it is now, and which late events changed it.</p>
         </div>
         <div className="masthead-actions">
-          <div className="switcher" role="group" aria-label="Dataset">
-            {metas.map((m) => (
-              <button
-                key={m.key}
-                type="button"
-                aria-pressed={m.key === key}
-                onClick={() => {
-                  stopStory();
-                  setKey(m.key);
-                }}
-              >
-                {m.title}
-              </button>
-            ))}
-          </div>
-          {storyAt === null ? (
-            <button type="button" className="primary" onClick={startStory}>
-              Play the 90 second story
+          <label className="dataset">
+            Dataset
+            <select
+              value={key}
+              disabled={locked}
+              onChange={(e) => {
+                setKey(e.target.value);
+                setError("");
+              }}
+            >
+              {metas.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          {step === null ? (
+            <button type="button" className="primary" onClick={() => void startDemo(!REPLAY)}>
+              Start the guided demo
             </button>
-          ) : (
-            <button type="button" className="primary" onClick={stopStory}>
-              Stop the story
-            </button>
-          )}
+          ) : null}
         </div>
       </header>
 
+      <p className="notice">
+        {REPLAY ? (
+          <>
+            <strong>Recorded replay.</strong> These are saved responses from a real run on{" "}
+            {recordedAt ? longDate(recordedAt) : "the recording day"}, so only the guided demo works here.{" "}
+            <a href={REPO}>Run it locally</a> to ask your own questions.{" "}
+          </>
+        ) : null}
+        All data is synthetic, generated from a seed. No real {meta.entity_noun}s, companies or people.
+      </p>
+
+      <nav className="tabs" aria-label="Views">
+        {TABS.map((t) => (
+          <button key={t.key} type="button" aria-current={tab === t.key ? "page" : undefined} onClick={() => setTab(t.key)}>
+            {t.name}
+          </button>
+        ))}
+      </nav>
+
       {error ? (
-        <p className="error" role="alert">
-          The API did not answer: {error}. Check that the engine is running, then reload.
-        </p>
+        <div className="error" role="alert">
+          <p>{error}</p>
+          <button type="button" onClick={() => setError("")}>
+            Dismiss
+          </button>
+        </div>
       ) : null}
 
-      <section id="clocks" className={activePanel === "clocks" ? "clocks panel-active" : "clocks"}>
-        <Clock
-          id="as-of"
-          label="As of"
-          hint={`the day in the world you are asking about`}
-          min={0}
-          max={lastDay}
-          value={asOfDay}
-          text={longDate(isoDay(meta.epoch, asOfDay))}
-          onChange={setAsOfDay}
-        />
-        <Clock
-          id="as-known"
-          label="As known"
-          hint={`only events that had arrived by the end of this day`}
-          min={firstDay}
-          max={lastDay}
-          value={asKnownDay}
-          text={`${longDate(isoDay(meta.epoch, asKnownDay))}, ${whole.format(
-            views?.as_known_seq ?? 0,
-          )} of ${whole.format(meta.head_seq)} events`}
-          onChange={setAsKnownDay}
-        />
-      </section>
-
-      <div className="grid">
-        <Panel
-          id="rejection"
-          title={`${meta.labels.rejection} by ${meta.group_noun} and month`}
-          note={`Share of decided ${meta.entity_noun}s whose first decision was a rejection, by the month the ${meta.entity_noun} was opened.`}
-          active={activePanel === "rejection"}
-        >
-          <RejectionChart views={views} meta={meta} theme={theme} group={group} month={month} />
-        </Panel>
-
-        <Panel
-          id="restatement"
-          title={`How one number was restated`}
-          note={
-            <>
+      {tab !== "engine" ? (
+        <section id="question" className="question" aria-label="The question and its two answers">
+          <TimePlane
+            plane={plane.value}
+            epoch={meta.epoch}
+            firstDay={firstDay}
+            lastDay={lastDay}
+            asOf={clocks.asOf}
+            then={clocks.then}
+            now={clocks.now}
+            claim={tab === "trace" ? (openTrace?.events ?? []) : []}
+            theme={theme}
+            locked={locked}
+            onMove={move}
+          />
+          <div className="ask">
+            <h2>
               {meta.labels.rejection} for{" "}
-              <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label={meta.group_noun}>
+              <select value={group} disabled={locked} onChange={(e) => setGroup(e.target.value)} aria-label={meta.group_noun}>
                 {meta.groups.map((g) => (
                   <option key={g}>{g}</option>
                 ))}
-              </select>{" "}
-              in{" "}
-              <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month opened">
+              </select>
+              , {meta.entity_noun}s opened in{" "}
+              <select value={month} disabled={locked} onChange={(e) => setMonth(e.target.value)} aria-label="Month opened">
                 {meta.months.map((m) => (
-                  <option key={m}>{m}</option>
+                  <option key={m} value={m}>
+                    {monthName(m)}
+                  </option>
                 ))}
               </select>
-              , as it read on each day. As known {longDate(asKnownIso)} it reads{" "}
-              <strong>{cell ? `${pct(cell.rate)} (${cell.rejected} of ${cell.decided})` : "none yet"}</strong>.
-            </>
-          }
-          active={activePanel === "restatement"}
-        >
-          <RestatementChart rows={restatement} asKnown={asKnownIso} meta={meta} theme={theme} />
-        </Panel>
+            </h2>
+            <div className="answers" aria-busy={then.busy || now.busy}>
+              <Answer tone="then" name="Known then" cell={a} />
+              <Answer tone="now" name="Known now" cell={b} />
+            </div>
+            <p className="verdict" aria-live="polite">
+              {same
+                ? "Both answers are the same."
+                : points === null
+                  ? "Only one of the two has an answer."
+                  : `Restated by ${points > 0 ? "+" : ""}${points.toFixed(1)} points without changing the question.`}
+            </p>
+            <Clock
+              id="as-of"
+              label="As of"
+              hint="the day in the world you ask about"
+              tone="as-of"
+              min={0}
+              max={lastDay}
+              value={clocks.asOf}
+              text={longDate(isoDay(meta.epoch, clocks.asOf))}
+              disabled={locked}
+              onChange={(d) => move("asOf", d)}
+            />
+            <Clock
+              id="known-then"
+              label="Known then"
+              hint={`${whole.format(then.value?.as_known_seq ?? 0)} events had arrived`}
+              tone="then"
+              min={firstDay}
+              max={lastDay}
+              value={clocks.then}
+              text={longDate(isoDay(meta.epoch, clocks.then))}
+              disabled={locked}
+              onChange={(d) => move("then", d)}
+            />
+            <Clock
+              id="known-now"
+              label="Known now"
+              hint={`${whole.format(now.value?.as_known_seq ?? 0)} of ${whole.format(meta.head_seq)} events`}
+              tone="now"
+              min={firstDay}
+              max={lastDay}
+              value={clocks.now}
+              text={longDate(isoDay(meta.epoch, clocks.now))}
+              disabled={locked}
+              onChange={(d) => move("now", d)}
+            />
+          </div>
+        </section>
+      ) : null}
 
-        <Panel
-          id="explain"
-          title="Explain the change"
-          note={
-            <>
-              The exact events that moved{" "}
-              <select value={metric} onChange={(e) => setMetric(e.target.value)} aria-label="Metric">
-                <option value="rejection">{meta.labels.rejection.toLowerCase()}</option>
-                <option value="settle">{meta.labels.settle.toLowerCase()}</option>
-                <option value="aging">{meta.labels.aging.toLowerCase()}</option>
-              </select>
-              {metric === "aging" ? (
-                <>
-                  {" "}
-                  bucket{" "}
-                  <select value={bucket} onChange={(e) => setBucket(Number(e.target.value))} aria-label="Bucket">
-                    {BUCKETS.map((b, i) => (
-                      <option key={b} value={i}>
-                        {b} days
-                      </option>
-                    ))}
-                  </select>
-                </>
-              ) : (
-                <> for {group}</>
-              )}
-              {metric === "rejection" ? <>, {month}</> : null} in the{" "}
-              <select
-                value={windowDays}
-                onChange={(e) => setWindowDays(Number(e.target.value))}
-                aria-label="Window"
-              >
-                <option value={7}>7 days</option>
-                <option value={30}>30 days</option>
-                <option value={90}>90 days</option>
-              </select>{" "}
-              before {longDate(asKnownIso)}.
-            </>
-          }
-          active={activePanel === "explain"}
-        >
-          <ExplainView explain={explain} />
-        </Panel>
+      {tab === "compare" ? (
+        <div className="grid">
+          <Panel
+            id="restatement"
+            title="How this number read over time"
+            note={`Each point answers the same question, as of ${longDate(isoDay(meta.epoch, clocks.asOf))}, with only the events known on that day.`}
+          >
+            <RestatementChart
+              rows={restatement.value}
+              then={endOfDay(meta.epoch, clocks.then)}
+              now={endOfDay(meta.epoch, clocks.now)}
+              meta={meta}
+              theme={theme}
+            />
+          </Panel>
+          <Panel
+            id="explain"
+            title="Why it changed"
+            note={
+              <>
+                Every event that moved{" "}
+                <select value={metric} disabled={locked} onChange={(e) => setMetric(e.target.value)} aria-label="Measure">
+                  <option value="rejection">{meta.labels.rejection.toLowerCase()}</option>
+                  <option value="settle">{meta.labels.settle.toLowerCase()}</option>
+                  <option value="aging">{meta.labels.aging.toLowerCase()}</option>
+                </select>
+                {metric === "aging" ? (
+                  <>
+                    {" "}
+                    in the{" "}
+                    <select value={bucket} disabled={locked} onChange={(e) => setBucket(Number(e.target.value))} aria-label="Age">
+                      {BUCKETS.map((name, i) => (
+                        <option key={name} value={i}>
+                          {name} days
+                        </option>
+                      ))}
+                    </select>{" "}
+                    group, for all {meta.group_noun === "category" ? "categories" : `${meta.group_noun}s`}.
+                  </>
+                ) : metric === "settle" ? (
+                  <> for {group}, all months.</>
+                ) : (
+                  <>
+                    {" "}
+                    for {group}, {monthName(month)}.
+                  </>
+                )}
+              </>
+            }
+          >
+            <ExplainView explain={explain.value} />
+          </Panel>
+          <Panel
+            id="changes"
+            wide
+            title={`${changes.value ? whole.format(changes.value.total) : ""} ${meta.entity_noun}s read differently now`.trim()}
+            note={`Every ${meta.entity_noun} in ${group}, ${monthName(month)}, whose state on ${longDate(
+              isoDay(meta.epoch, clocks.asOf),
+            )} differs between the two known days. Open one to see its events.`}
+          >
+            <ChangedRows changes={changes.value} meta={meta} selected={claim} onOpen={open} />
+          </Panel>
+        </div>
+      ) : null}
 
-        <Panel
-          id="lateness"
-          title="How late events arrive"
-          note="Each cell counts events by the week they happened and by how many days later the system heard of them. Everything above the bottom row arrived a week or more late."
-          active={activePanel === "lateness"}
-        >
-          <LatenessChart lateness={lateness} theme={theme} />
-        </Panel>
+      {tab === "trace" ? (
+        <div className="grid">
+          <Panel
+            id="trace"
+            wide
+            title={claim ? `${meta.entity_noun} ${claim}`.replace(/^./, (c) => c.toUpperCase()) : `Find a ${meta.entity_noun}`}
+            note={
+              claim
+                ? `Its events in the order they arrived, and what each does to the answer as of ${longDate(isoDay(meta.epoch, clocks.asOf))}.`
+                : `Enter an id, or open a ${meta.entity_noun} from the changed rows on the Compare tab.`
+            }
+          >
+            <form
+              className="lookup"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (lookup.trim()) open(lookup.trim());
+              }}
+            >
+              <label htmlFor="lookup">{`${meta.entity_noun} id`.replace(/^./, (c) => c.toUpperCase())}</label>
+              <input
+                id="lookup"
+                value={lookup}
+                placeholder="E0000001"
+                disabled={locked}
+                onChange={(e) => setLookup(e.target.value)}
+              />
+              <button type="submit" disabled={locked}>
+                Open
+              </button>
+            </form>
+            {openTrace ? <TraceView trace={openTrace} meta={meta} /> : claim ? <Empty>Reading its events from the log.</Empty> : null}
+          </Panel>
+          {openTrace ? (
+            <Panel
+              id="correct"
+              wide
+              title="Send a late correction"
+              note={`Adds one event to this machine's log, arriving on ${longDate(
+                isoDay(meta.epoch, lastDay + 1),
+              )}, the day after the newest event. The log is append-only, so "known then" cannot change.`}
+            >
+              <CorrectionForm
+                key={openTrace.entity_id}
+                trace={openTrace}
+                meta={meta}
+                busy={sending}
+                locked={locked}
+                sent={sent}
+                onSend={(draft, what) => void send(openTrace.entity_id, draft, what)}
+              />
+            </Panel>
+          ) : null}
+        </div>
+      ) : null}
 
-        <Panel
-          id="settle"
-          title={`${meta.labels.settle} by ${meta.group_noun}`}
-          note={`Median and 90th percentile, in days from open to settle, for ${meta.entity_noun}s settled as of the chosen day. Exact, including after reversals.`}
-          active={activePanel === "settle"}
-        >
-          <SettleChart views={views} theme={theme} />
-        </Panel>
+      {tab === "reports" ? (
+        <>
+          <fieldset className="sides">
+            <legend>Show the reports as</legend>
+            {(["then", "now"] as const).map((side) => (
+              <label key={side}>
+                <input type="radio" name="side" checked={reportSide === side} onChange={() => setReportSide(side)} />
+                known {side}, {longDate(isoDay(meta.epoch, clocks[side]))}
+              </label>
+            ))}
+          </fieldset>
+          <div className="grid">
+            <Panel
+              id="rejection"
+              title={`${meta.labels.rejection} by ${meta.group_noun} and month`}
+              note={`Share of decided ${meta.entity_noun}s whose first decision was a rejection, by the month opened.`}
+            >
+              <RejectionChart views={reportViews} meta={meta} theme={theme} group={group} month={month} />
+            </Panel>
+            <Panel
+              id="lateness"
+              title="How late events arrive"
+              note="Events by the week they happened and how many days later the system heard. Anything above the bottom row was a week or more late."
+            >
+              <LatenessChart lateness={lateness.value} theme={theme} />
+            </Panel>
+            <Panel
+              id="settle"
+              title={`${meta.labels.settle} by ${meta.group_noun}`}
+              note={`From open to settled, for ${meta.entity_noun}s settled as of the chosen day. Exact, including after reversals.`}
+            >
+              <SettleChart views={reportViews} theme={theme} />
+            </Panel>
+            <Panel
+              id="aging"
+              title={meta.labels.aging}
+              note={`Open ${meta.entity_noun}s by age on ${longDate(isoDay(meta.epoch, clocks.asOf))}, labelled with their total ${meta.labels.amount.toLowerCase()}.`}
+            >
+              <AgingChart views={reportViews} meta={meta} theme={theme} />
+            </Panel>
+          </div>
+        </>
+      ) : null}
 
-        <Panel
-          id="aging"
-          title={meta.labels.aging}
-          note={`Open ${meta.entity_noun}s by age on ${longDate(isoDay(meta.epoch, asOfDay))}, with their total ${meta.labels.amount.toLowerCase()}.`}
-          active={activePanel === "aging"}
-        >
-          <AgingChart views={views} meta={meta} theme={theme} />
-        </Panel>
+      {tab === "engine" ? (
+        <div className="grid">
+          <Panel
+            id="recompute"
+            title="Check against a full recompute"
+            note="Rebuilds all three views from the whole log in Python and compares them, byte for byte, with the maintained ones."
+          >
+            <button type="button" className="primary" disabled={recomputing || locked} onClick={() => void runRecompute()}>
+              {recomputing ? "Recomputing" : "Recompute everything"}
+            </button>
+            <RecomputeView result={recomputed} sent={sent} running={recomputing} />
+          </Panel>
+          <Panel
+            id="crash"
+            title="Crash test"
+            note={`Kills a separate process with SIGKILL while it ingests synthetic ${meta.entity_noun}s, then recovers and checks the result.`}
+          >
+            <button type="button" className="danger" onClick={runCrash} disabled={crashing || locked}>
+              {crashing ? "Killing and recovering" : "Kill the engine mid-stream"}
+            </button>
+            <CrashView report={crash} running={crashing} />
+          </Panel>
+          <Panel
+            id="refresh"
+            wide
+            title="Which is faster depends on how often you refresh"
+            note="The same job for both: store a batch of new events on disk, then answer all three views. Both axes are logarithmic."
+          >
+            <RefreshChart bench={refresh.value} theme={theme} />
+          </Panel>
+          <Panel
+            id="bench"
+            wide
+            title="One update stays flat as the log grows"
+            note="One event stored and applied, against rebuilding every view from every event. The DuckDB time here is the query alone, with its data already in memory."
+          >
+            <BenchChart bench={bench.value} theme={theme} />
+          </Panel>
+          <Panel id="health" wide title="Engine health">
+            <Health metrics={metrics} />
+          </Panel>
+        </div>
+      ) : null}
 
-        <Panel
-          id="bench"
-          title="One incremental update against a full recompute"
-          note="Measured on this project's benchmark run. Both axes are logarithmic."
-          active={activePanel === "bench"}
-        >
-          <BenchChart bench={bench} theme={theme} />
-        </Panel>
-
-        <Panel
-          id="crash"
-          title="Crash test"
-          note={`Starts a separate process that ingests synthetic ${meta.entity_noun}s, kills it with SIGKILL partway, then recovers and checks the result against a full recompute.`}
-          active={activePanel === "crash"}
-        >
-          <button type="button" className="danger" onClick={runCrash} disabled={crashing}>
-            {crashing ? "Killing and recovering" : "Kill the engine mid-stream"}
-          </button>
-          <CrashView report={crash} running={crashing} />
-        </Panel>
-
-        <Panel id="health" title="Engine health" active={activePanel === "health"}>
-          <Health metrics={metrics} />
-        </Panel>
-      </div>
-
-      {storyAt !== null ? (
-        <aside className="story" aria-live="polite">
-          <div className="story-bar" style={{ width: `${(storyAt / STORY_SECONDS) * 100}%` }} />
-          <p>{caption}</p>
-          <span className="story-clock">
-            {Math.floor(storyAt)} of {STORY_SECONDS} seconds
-          </span>
+      {step !== null && steps[step] ? (
+        <aside className="demo" aria-label="Guided demo">
+          <div aria-live="polite">
+            <h2>{steps[step].title}</h2>
+            <p>{steps[step].text}</p>
+          </div>
+          <div className="demo-controls">
+            <span>
+              Step {step + 1} of {steps.length}
+            </span>
+            <button type="button" disabled={step === 0} onClick={() => { setPlaying(false); void goTo(step - 1); }}>
+              Back
+            </button>
+            {step < steps.length - 1 ? (
+              <>
+                <button type="button" className="primary" disabled={working} onClick={() => { setPlaying(false); void goTo(step + 1); }}>
+                  Next
+                </button>
+                <button type="button" onClick={() => setPlaying(!playing)}>
+                  {playing ? "Pause" : "Play"}
+                </button>
+              </>
+            ) : (
+              <button type="button" className="primary" onClick={() => void startDemo(false)}>
+                Start again
+              </button>
+            )}
+            <button type="button" onClick={stopDemo}>
+              Close
+            </button>
+          </div>
         </aside>
       ) : null}
     </main>
+  );
+}
+
+function Answer({ tone, name, cell }: { tone: string; name: string; cell: Views["rejection"][number] | null }) {
+  return (
+    <div className={`answer ${tone}-edge`} data-testid={`answer-${tone}`}>
+      <h3 className={tone}>{name}</h3>
+      <p className="answer-value">{pct(cell?.rate)}</p>
+      <p className="quiet">
+        {cell ? `${whole.format(cell.rejected)} rejected of ${whole.format(cell.decided)} decided` : "no decision known"}
+      </p>
+    </div>
+  );
+}
+
+function RecomputeView({ result, sent, running }: { result: Recompute | null; sent: Sent | null; running: boolean }) {
+  if (running) return <Empty>Reading every event in the log.</Empty>;
+  if (!result) return <Empty>Not run since the last change.</Empty>;
+  const full = result.elapsed_us;
+  return (
+    <>
+      <dl className="pair">
+        {sent ? (
+          <div>
+            <dt>The last correction, stored and applied</dt>
+            <dd>{seconds(sent.result.elapsed_us / 1e6)}</dd>
+          </div>
+        ) : null}
+        <div>
+          <dt>Full recompute of {whole.format(result.events)} events</dt>
+          <dd>{seconds(full / 1e6)}</dd>
+        </div>
+      </dl>
+      <p className={result.matches_live_views ? "status good" : "status critical"}>
+        <span aria-hidden="true">{result.matches_live_views ? "✓" : "✕"}</span>
+        {result.matches_live_views
+          ? "The maintained views and the recomputed ones are identical."
+          : "The maintained views differ from the recompute. This is a bug."}
+      </p>
+      <p className="caption">
+        Timed just now on this machine, once each. The recompute is the engine's own rules in Python. DuckDB is much
+        faster at this, as the benchmark below shows.
+      </p>
+    </>
   );
 }
 
@@ -513,14 +928,16 @@ function Clock(props: {
   id: string;
   label: string;
   hint: string;
+  tone: string;
   min: number;
   max: number;
   value: number;
   text: string;
+  disabled: boolean;
   onChange: (day: number) => void;
 }) {
   return (
-    <div className="clock">
+    <div className={`clock ${props.tone}`}>
       <label htmlFor={props.id}>
         <span className="clock-name">{props.label}</span>
         <span className="clock-hint">{props.hint}</span>
@@ -531,554 +948,11 @@ function Clock(props: {
         min={props.min}
         max={props.max}
         value={props.value}
+        disabled={props.disabled}
+        aria-valuetext={props.text}
         onChange={(e) => props.onChange(Number(e.target.value))}
       />
       <output htmlFor={props.id}>{props.text}</output>
     </div>
-  );
-}
-
-function Empty({ children }: { children: string }) {
-  return <p className="empty">{children}</p>;
-}
-
-function axis(theme: Theme) {
-  void theme;
-  return { tickSize: 0, labelArrow: "none" as const };
-}
-
-function RejectionChart(props: {
-  views: Views | null;
-  meta: DatasetMeta;
-  theme: Theme;
-  group: string;
-  month: string;
-}) {
-  const { views, meta, theme, group, month } = props;
-  const rows = useMemo(
-    () =>
-      (views?.rejection ?? [])
-        .filter((r) => r.rate !== null)
-        .map((r) => ({ ...r, date: new Date(`${r.month}-01`), percent: (r.rate ?? 0) * 100 })),
-    [views],
-  );
-  const options = useCallback(
-    (): Plot.PlotOptions => ({
-      marginLeft: 44,
-      marginBottom: 48,
-      x: { type: "utc", label: "Month opened", ...axis(theme) },
-      y: { label: "Rate (%)", grid: true, nice: true, zero: true, ...axis(theme) },
-      color: { domain: meta.groups, range: theme.series },
-      marks: [
-        Plot.gridY({ stroke: theme.grid, strokeOpacity: 1 }),
-        Plot.lineY(rows, { x: "date", y: "percent", stroke: "group", strokeWidth: 2 }),
-        Plot.dot(
-          rows.filter((r) => r.group === group && r.month === month),
-          { x: "date", y: "percent", r: 6, stroke: theme.text, strokeWidth: 2, fill: theme.surface },
-        ),
-        Plot.dot(rows, {
-          x: "date",
-          y: "percent",
-          fill: "group",
-          r: 3,
-          stroke: theme.surface,
-          strokeWidth: 1,
-          tip: true,
-          title: (r) => `${r.group}, ${r.month}\n${r.percent.toFixed(1)}% (${r.rejected} of ${r.decided})`,
-        }),
-      ],
-    }),
-    [rows, meta.groups, theme, group, month],
-  );
-  if (rows.length === 0) return <Empty>Nothing was decided yet at this point. Move a clock forward.</Empty>;
-  return (
-    <>
-      <Legend items={meta.groups.map((g, i) => ({ name: g, color: theme.series[i] }))} />
-      <Figure options={options} height={280} label={`${meta.labels.rejection} by month, one line per ${meta.group_noun}`} />
-      <DataTable
-        columns={[meta.group_noun, "Month opened", "Rejected", "Decided", "Rate"]}
-        rows={rows.map((r) => [r.group, r.month, r.rejected, r.decided, `${r.percent.toFixed(1)}%`])}
-      />
-    </>
-  );
-}
-
-function RestatementChart(props: {
-  rows: RestatementRow[];
-  asKnown: string;
-  meta: DatasetMeta;
-  theme: Theme;
-}) {
-  const { rows, asKnown, meta, theme } = props;
-  const points = useMemo(
-    () =>
-      rows
-        .filter((r) => r.rate !== null)
-        .map((r) => ({ ...r, date: new Date(r.system_time), percent: (r.rate ?? 0) * 100 })),
-    [rows],
-  );
-  const options = useCallback(
-    (): Plot.PlotOptions => ({
-      marginLeft: 44,
-      marginBottom: 48,
-      x: { type: "utc", label: "As known on (system time)", ...axis(theme) },
-      y: { label: `${meta.labels.rejection} (%)`, grid: true, nice: true, zero: true, ...axis(theme) },
-      marks: [
-        Plot.gridY({ stroke: theme.grid, strokeOpacity: 1 }),
-        Plot.ruleX([new Date(asKnown)], { stroke: theme.text, strokeDasharray: "3,3" }),
-        Plot.lineY(points, {
-          x: "date",
-          y: "percent",
-          stroke: theme.series[0],
-          strokeWidth: 2,
-          curve: "step-after",
-        }),
-        Plot.dot(points, {
-          x: "date",
-          y: "percent",
-          r: 2.5,
-          fill: theme.series[0],
-          tip: true,
-          title: (r) =>
-            `As known ${r.date.toISOString().slice(0, 10)}\n${r.percent.toFixed(1)}% (${r.rejected} of ${r.decided})`,
-        }),
-      ],
-    }),
-    [points, asKnown, meta.labels.rejection, theme],
-  );
-  if (points.length === 0) return <Empty>No decisions were known for this month yet.</Empty>;
-  return (
-    <>
-      <Figure options={options} height={250} label="Restatement history of the selected number" />
-      <p className="caption">The dashed line is the current "as known" day.</p>
-      <DataTable
-        columns={["As known", "Rejected", "Decided", "Rate"]}
-        rows={points.map((r) => [
-          r.date.toISOString().slice(0, 10),
-          r.rejected,
-          r.decided,
-          `${r.percent.toFixed(1)}%`,
-        ])}
-      />
-    </>
-  );
-}
-
-function ExplainView({ explain }: { explain: Explain | null }) {
-  if (!explain) return <Empty>Working out which events moved the number.</Empty>;
-  const names = Object.keys(explain.sum_of_contributions);
-  const byLabel = new Map<string, number>();
-  for (const event of explain.events) {
-    byLabel.set(event.label, (byLabel.get(event.label) ?? 0) + 1);
-  }
-  const shown = explain.events.slice(-12).reverse();
-  return (
-    <div className="explain">
-      <table className="ledger">
-        <thead>
-          <tr>
-            <th />
-            <th>Before</th>
-            <th>Events in between</th>
-            <th>After</th>
-          </tr>
-        </thead>
-        <tbody>
-          {names.map((name) => (
-            <tr key={name}>
-              <th>{name}</th>
-              <td>{name === "cents" ? money(explain.before[name]) : whole.format(explain.before[name])}</td>
-              <td>
-                {name === "cents"
-                  ? `${explain.sum_of_contributions[name] >= 0 ? "+" : "-"}${money(
-                      Math.abs(explain.sum_of_contributions[name]),
-                    )}`
-                  : signed(explain.sum_of_contributions[name])}
-              </td>
-              <td>{name === "cents" ? money(explain.after[name]) : whole.format(explain.after[name])}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {explain.percentiles ? (
-        <p className="caption">
-          Median moved from {explain.percentiles.before["50"] ?? "none"} to{" "}
-          {explain.percentiles.after["50"] ?? "none"} days. 90th percentile moved from{" "}
-          {explain.percentiles.before["90"] ?? "none"} to {explain.percentiles.after["90"] ?? "none"} days.
-          A percentile is not a sum, so the list shows which values were added and removed.
-        </p>
-      ) : null}
-      <p className={explain.sums_match ? "status good" : "status critical"}>
-        <span aria-hidden="true">{explain.sums_match ? "✓" : "✕"}</span>
-        {explain.sums_match
-          ? `Before plus the ${whole.format(explain.events.length)} contributions equals after, exactly. ${whole.format(
-              explain.entries_scanned,
-            )} log entries were checked.`
-          : "The contributions do not add up. This is a bug."}
-      </p>
-      {explain.events.length === 0 ? (
-        <Empty>No event in this window touched the number. Widen the window or move "as known".</Empty>
-      ) : (
-        <>
-          <p className="tally">
-            {LABEL_ORDER.filter((l) => byLabel.has(l)).map((l) => (
-              <span key={l}>
-                <strong>{whole.format(byLabel.get(l) ?? 0)}</strong> {l}
-              </span>
-            ))}
-          </p>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Arrived</th>
-                  <th>Event</th>
-                  <th>Happened</th>
-                  <th>Days late</th>
-                  <th>Why it counts</th>
-                  {names.map((n) => (
-                    <th key={n}>{n}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((e) => (
-                  <tr key={e.seq}>
-                    <td>{e.system_time.slice(0, 10)}</td>
-                    <td>
-                      {e.kind} <span className="quiet">{e.entity_id}</span>
-                    </td>
-                    <td>{e.valid_date}</td>
-                    <td>{e.lag_days}</td>
-                    <td>{e.label}</td>
-                    {names.map((n) => (
-                      <td key={n}>
-                        {e.values && n === "settled"
-                          ? e.values.map((v) => `${signed(v.change)} at ${v.days} d`).join(", ")
-                          : signed(e.contributions[n] ?? 0)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {explain.events.length > shown.length ? (
-            <p className="caption">
-              Showing the latest {shown.length} of {whole.format(explain.events.length)} events.
-            </p>
-          ) : null}
-        </>
-      )}
-    </div>
-  );
-}
-
-function LatenessChart({ lateness, theme }: { lateness: Lateness | null; theme: Theme }) {
-  const cells = useMemo(
-    () =>
-      (lateness?.cells ?? []).map((c) => ({
-        ...c,
-        x1: new Date(c.valid_week),
-        x2: new Date(Date.parse(c.valid_week) + 7 * DAY_MS),
-        y2: c.lag_days + 7,
-      })),
-    [lateness],
-  );
-  const options = useCallback(
-    (): Plot.PlotOptions => ({
-      marginLeft: 48,
-      marginBottom: 48,
-      x: { type: "utc", label: "Week the event happened (valid time)", ...axis(theme) },
-      y: { label: "Days late on arrival", ...axis(theme) },
-      color: {
-        type: "log",
-        range: [theme.ramp[0], theme.ramp[theme.ramp.length - 1]],
-        interpolate: "lab",
-        legend: true,
-        ticks: 4,
-        tickFormat: "~s",
-        label: "Events per cell (log scale)",
-      },
-      marks: [
-        Plot.rect(cells, {
-          x1: "x1",
-          x2: "x2",
-          y1: "lag_days",
-          y2: "y2",
-          fill: "count",
-          tip: true,
-          title: (c) =>
-            `Week of ${c.valid_week}\n${c.lag_days} to ${c.lag_days + 6} days late\n${whole.format(c.count)} events`,
-        }),
-      ],
-    }),
-    [cells, theme],
-  );
-  if (cells.length === 0) return <Empty>No events had arrived yet at this point.</Empty>;
-  const late = cells.filter((c) => c.lag_days >= 7).reduce((sum, c) => sum + c.count, 0);
-  const total = cells.reduce((sum, c) => sum + c.count, 0);
-  return (
-    <>
-      <Figure options={options} height={270} label="Heatmap of event lateness" />
-      <p className="caption">
-        {whole.format(late)} of {whole.format(total)} events ({((late / total) * 100).toFixed(1)}%) arrived a
-        week or more after they happened.
-      </p>
-    </>
-  );
-}
-
-function SettleChart({ views, theme }: { views: Views | null; theme: Theme }) {
-  const rows = views?.settle ?? [];
-  const options = useCallback(
-    (): Plot.PlotOptions => ({
-      marginLeft: 130,
-      marginBottom: 40,
-      x: { label: "Days", grid: true, nice: true, zero: true, ...axis(theme) },
-      y: { label: null, ...axis(theme) },
-      marks: [
-        Plot.gridX({ stroke: theme.grid, strokeOpacity: 1 }),
-        Plot.link(rows, { x1: "p50", x2: "p90", y1: "group", y2: "group", stroke: theme.muted, strokeWidth: 2 }),
-        Plot.dot(rows, {
-          x: "p50",
-          y: "group",
-          r: 5,
-          fill: theme.series[0],
-          stroke: theme.surface,
-          strokeWidth: 2,
-          tip: true,
-          title: (r) => `${r.group}\nMedian ${r.p50} days\n${whole.format(r.n)} settled`,
-        }),
-        Plot.dot(rows, {
-          x: "p90",
-          y: "group",
-          r: 5,
-          fill: theme.series[1],
-          stroke: theme.surface,
-          strokeWidth: 2,
-          tip: true,
-          title: (r) => `${r.group}\n90th percentile ${r.p90} days\n${whole.format(r.n)} settled`,
-        }),
-      ],
-    }),
-    [rows, theme],
-  );
-  if (rows.length === 0) return <Empty>Nothing was settled yet at this point.</Empty>;
-  return (
-    <>
-      <Legend
-        items={[
-          { name: "Median", color: theme.series[0] },
-          { name: "90th percentile", color: theme.series[1] },
-        ]}
-      />
-      <Figure options={options} height={60 + rows.length * 34} label="Median and 90th percentile days to settle" />
-      <DataTable
-        columns={["Group", "Settled", "Median days", "90th percentile days"]}
-        rows={rows.map((r) => [r.group, r.n, r.p50, r.p90])}
-      />
-    </>
-  );
-}
-
-function AgingChart({ views, meta, theme }: { views: Views | null; meta: DatasetMeta; theme: Theme }) {
-  const rows = views?.aging ?? [];
-  const options = useCallback(
-    (): Plot.PlotOptions => ({
-      marginLeft: 56,
-      marginTop: 24,
-      marginBottom: 40,
-      x: { label: "Age in days", domain: BUCKETS, padding: 0.35, ...axis(theme) },
-      y: { label: `Open ${meta.entity_noun}s`, grid: true, nice: true, ...axis(theme) },
-      marks: [
-        Plot.gridY({ stroke: theme.grid, strokeOpacity: 1 }),
-        Plot.barY(rows, {
-          x: "bucket",
-          y: "count",
-          fill: theme.series[0],
-          rx1: 4,
-          tip: true,
-          title: (r) => `${r.bucket} days\n${whole.format(r.count)} open\n${money(r.cents)}`,
-        }),
-        Plot.text(rows, {
-          x: "bucket",
-          y: "count",
-          text: (r) => money(r.cents),
-          dy: -9,
-          fill: theme.text,
-        }),
-        Plot.ruleY([0], { stroke: theme.muted }),
-      ],
-    }),
-    [rows, meta.entity_noun, theme],
-  );
-  if (rows.every((r) => r.count === 0)) return <Empty>Nothing was open yet at this point.</Empty>;
-  return (
-    <>
-      <Figure options={options} height={260} label={meta.labels.aging} />
-      <DataTable
-        columns={["Age in days", `Open ${meta.entity_noun}s`, meta.labels.amount]}
-        rows={rows.map((r) => [r.bucket, r.count, money(r.cents)])}
-      />
-    </>
-  );
-}
-
-const BENCH_NAMES = ["One incremental update", "Full recompute in DuckDB", "Full recompute in Python"];
-
-function BenchChart({ bench, theme }: { bench: Bench | null; theme: Theme }) {
-  const names = BENCH_NAMES;
-  const rows = useMemo(() => {
-    if (!bench || !bench.available) return [];
-    return bench.sizes.flatMap((s) => [
-      { name: names[0], events: s.events, seconds: s.incremental_end_to_end.mean_us / 1e6 },
-      { name: names[1], events: s.events, seconds: s.recompute_duckdb_s },
-      { name: names[2], events: s.events, seconds: s.recompute_python_s },
-    ]);
-  }, [bench]);
-  const options = useCallback(
-    (): Plot.PlotOptions => ({
-      marginLeft: 56,
-      marginBottom: 40,
-      x: { type: "log", label: "Events in the log", tickFormat: "~s", ...axis(theme) },
-      y: { type: "log", label: "Seconds", grid: true, tickFormat: "~g", ...axis(theme) },
-      color: { domain: names, range: theme.series.slice(0, 3) },
-      marks: [
-        Plot.gridY({ stroke: theme.grid, strokeOpacity: 1 }),
-        Plot.lineY(rows, { x: "events", y: "seconds", stroke: "name", strokeWidth: 2 }),
-        Plot.dot(rows, {
-          x: "events",
-          y: "seconds",
-          fill: "name",
-          r: 4,
-          stroke: theme.surface,
-          strokeWidth: 2,
-          tip: true,
-          title: (r) => `${r.name}\n${whole.format(r.events)} events\n${seconds(r.seconds)}`,
-        }),
-      ],
-    }),
-    [rows, theme],
-  );
-  if (!bench) return <Empty>Loading the benchmark results.</Empty>;
-  if (!bench.available) {
-    return <Empty>No benchmark has been run yet. Run "make bench" to measure this machine.</Empty>;
-  }
-  return (
-    <>
-      <Legend items={names.map((name, i) => ({ name, color: theme.series[i] }))} />
-      <Figure options={options} height={270} label="Time per incremental update against full recompute" />
-      <p className="caption">
-        Measured {bench.run_at.slice(0, 10)} on {bench.hardware.cpu}, {bench.hardware.cores} cores,{" "}
-        {bench.hardware.memory_gb} GB. One update is cheaper than one recompute, but refreshing once per
-        batch changes that: see the break-even column.
-      </p>
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Events</th>
-              <th>One update</th>
-              <th>DuckDB recompute</th>
-              <th>Python recompute</th>
-              <th>Break-even batch</th>
-            </tr>
-          </thead>
-          <tbody>
-            {bench.sizes.map((s) => (
-              <tr key={s.events}>
-                <td>{whole.format(s.events)}</td>
-                <td>{seconds(s.incremental_end_to_end.mean_us / 1e6)}</td>
-                <td>{seconds(s.recompute_duckdb_s)}</td>
-                <td>{seconds(s.recompute_python_s)}</td>
-                <td>{whole.format(Math.round(s.breakeven_batch_vs_duckdb))} updates</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-function CrashView({ report, running }: { report: CrashReport | null; running: boolean }) {
-  if (running) {
-    return <Empty>A child process is ingesting events. It will be killed without warning.</Empty>;
-  }
-  if (!report) {
-    return <Empty>Nothing has been killed yet. The test takes a few seconds and leaves this data untouched.</Empty>;
-  }
-  const ok = report.views_match_oracle && report.log_chain_verified;
-  return (
-    <div className="crash">
-      <ol>
-        <li>
-          {report.killed_mid_stream
-            ? `Killed with SIGKILL after ${report.kill_after_seconds.toFixed(2)} seconds of ingesting.`
-            : "The process finished before the kill landed. Run it again for a mid-stream kill."}
-        </li>
-        <li>{whole.format(report.events_durable)} events were in the log when it died.</li>
-        <li>
-          Recovery loaded the checkpoint at event {whole.format(report.checkpoint_seq)} and replayed{" "}
-          {whole.format(report.events_replayed)} events in {report.recovery_ms.toFixed(0)} ms.
-        </li>
-        <li>
-          The log's hash chain {report.log_chain_verified ? "verified end to end" : "did not verify"}.
-        </li>
-        <li>
-          A full recompute of the surviving log took {report.oracle_ms.toFixed(0)} ms and was compared on{" "}
-          {report.days_compared.length} "as of" days.
-        </li>
-      </ol>
-      <p className={ok ? "status good" : "status critical"}>
-        <span aria-hidden="true">{ok ? "✓" : "✕"}</span>
-        {ok
-          ? "The recovered views equal the full recompute on every day compared."
-          : `The recovered views differ from the recompute on ${report.mismatches.length} days.`}
-      </p>
-    </div>
-  );
-}
-
-function Health({ metrics }: { metrics: Metrics | null }) {
-  if (!metrics) return <Empty>Asking the engine how it is doing.</Empty>;
-  const tiles = [
-    {
-      name: "Events applied per second",
-      value: metrics.events_per_second ? whole.format(Math.round(metrics.events_per_second)) : "none yet",
-      hint: "mean since this process started",
-    },
-    {
-      name: "Events since last checkpoint",
-      value: whole.format(metrics.checkpoint_age_events),
-      hint: `${whole.format(metrics.checkpoints)} checkpoints kept`,
-    },
-    {
-      name: "View state size",
-      value: megabytes(metrics.state_bytes),
-      hint: "fixed by the calendar, not by the event count",
-    },
-    {
-      name: "Log size",
-      value: megabytes(metrics.log_bytes),
-      hint: `${whole.format(metrics.head_seq)} events`,
-    },
-    {
-      name: "Last recovery",
-      value: seconds(metrics.recovery_seconds),
-      hint: `at startup, from the checkpoint at event ${whole.format(metrics.recovered_from_seq)}`,
-    },
-  ];
-  return (
-    <dl className="tiles">
-      {tiles.map((t) => (
-        <div key={t.name}>
-          <dt>{t.name}</dt>
-          <dd>{t.value}</dd>
-          <p>{t.hint}</p>
-        </div>
-      ))}
-    </dl>
   );
 }

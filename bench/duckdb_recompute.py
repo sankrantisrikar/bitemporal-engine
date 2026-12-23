@@ -165,6 +165,29 @@ def load_events(conn: duckdb.DuckDBPyConnection, events: Iterable[Event]) -> Non
         conn.executemany("INSERT INTO ev VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
 
+def append(conn: duckdb.DuckDBPyConnection, events: list[Event], csv_path: Path) -> None:
+    """Add new events to ev in one durable commit, by the faster route for the batch size.
+
+    One prepared INSERT is quickest for a few rows. Past that, a bulk load from CSV is.
+    """
+    if len(events) < 20:
+        conn.execute("BEGIN")
+        conn.executemany(
+            "INSERT INTO ev VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (e.event_id, e.entity_id, e.kind.value, e.valid_day, e.group, e.amount_cents,
+                 e.amended_day, e.target)
+                for e in events
+            ],
+        )  # fmt: skip
+        conn.execute("COMMIT")
+        return
+    write_csv(csv_path, (e.body for e in events))
+    conn.execute("INSERT INTO ev SELECT * FROM read_csv(?, header = true, all_varchar = true)",
+                 [str(csv_path)])  # fmt: skip
+    csv_path.unlink()
+
+
 def snapshot(conn: duckdb.DuckDBPyConnection, domain: Domain, as_of: int) -> Snapshot:
     """Recompute all three views from the ev table. This is what the benchmark times."""
     for statement in _PREPARE.split(";\n\n"):
