@@ -1,4 +1,4 @@
-# Temporal Engine
+# Bitemporal Engine
 
 **See what a number was, what it is now, and which late events changed it.**
 
@@ -9,7 +9,7 @@ e-commerce orders.
 > **All data in this project is synthetic.** It is generated from a seed. No real claims,
 > payments, orders, companies or people appear anywhere.
 
-**[Open the demo in your browser](https://sankrantisrikar.github.io/temporal-engine/)**. It is a replay: it
+**[Open the demo in your browser](https://sankrantisrikar.github.io/bitemporal-engine/)**. It is a replay: it
 plays recorded responses, with no engine behind it. The quickstart below runs the real one.
 
 [![The guided demo: a late correction changes today's answer and leaves the old report alone](docs/media/guided-demo.gif)](docs/media/guided-demo.mp4)
@@ -61,7 +61,7 @@ flowchart LR
 ## Quickstart
 
 ```
-git clone https://github.com/sankrantisrikar/temporal-engine && cd temporal-engine
+git clone https://github.com/sankrantisrikar/bitemporal-engine && cd bitemporal-engine
 docker compose up
 ```
 
@@ -139,7 +139,7 @@ run of `make test-thorough` on 2026-12-23, 102 of 102 tests passed:
 
 - **The tests can fail.** `make mutation` plants 21 small bugs in the engine, one at a time. The
   suite fails for all 21.
-- **The dashboard is tested in a real browser.** 15 Playwright tests cover the guided demo on
+- **The dashboard is tested in a real browser.** 17 Playwright tests cover the guided demo on
   all three datasets, the correction form, dragging and keyboard control, a phone-sized
   screen, error states, automated accessibility checks in light and dark, and the replay.
 
@@ -210,13 +210,13 @@ run of `make test-thorough` on 2026-12-23, 102 of 102 tests passed:
 - [docs/adr](docs/adr): six decisions
 
 This repository was called `claims-time-machine` until December 2026, at
-`https://github.com/sankrantisrikar/claims-time-machine`. It was renamed because it now covers
-payments and orders as well as claims. The history is unchanged, and the Python packages keep
-their names.
+`https://github.com/sankrantisrikar/claims-time-machine`, and briefly `temporal-engine`. It was
+renamed because it now covers payments and orders as well as claims. The history is unchanged,
+and the Python modules keep their names.
 
 ## License and attribution
 
-No license has been chosen yet, so all rights are reserved for now.
+[MIT](LICENSE).
 
 The code, tests and documents were written by Claude (Anthropic's model) working in Claude
 Code, directed and reviewed by me. The design choices and the results are mine to defend, and

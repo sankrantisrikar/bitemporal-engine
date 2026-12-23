@@ -12,7 +12,7 @@ export function watchErrors(page: Page): string[] {
 
 export async function openPage(page: Page, query = "") {
   await page.goto(`/${query}`);
-  await expect(page.getByRole("heading", { name: "Temporal Engine" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bitemporal Engine" })).toBeVisible();
   await page.waitForLoadState("networkidle");
 }
 

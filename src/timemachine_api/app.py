@@ -206,7 +206,7 @@ def _merge(
 def create_app(
     data_dir: Path, static_dir: Path | None = None, bench_dir: Path | None = None
 ) -> FastAPI:
-    app = FastAPI(title="Temporal Engine", description="Synthetic data only.")
+    app = FastAPI(title="Bitemporal Engine", description="Synthetic data only.")
     store = Store(data_dir)
     app.state.store = store
 

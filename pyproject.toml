@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "claims-time-machine"
+name = "bitemporal-engine"
 version = "0.1.0"
 description = "A bitemporal data engine with incremental views and explanations of late corrections. Synthetic data only."
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 [project.optional-dependencies]

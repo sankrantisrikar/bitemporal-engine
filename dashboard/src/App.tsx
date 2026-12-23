@@ -30,7 +30,7 @@ const START_DAY = 300;
 const BUCKETS = ["0-30", "31-60", "61-90", "90+"];
 const SWEEP_STOPS = 8;
 const SWEEP_MS = 520;
-const REPO = "https://github.com/sankrantisrikar/temporal-engine";
+const REPO = "https://github.com/sankrantisrikar/bitemporal-engine";
 const TABS: { key: Tab; name: string }[] = [
   { key: "compare", name: "Compare" },
   { key: "trace", name: "Trace a record" },
@@ -310,6 +310,7 @@ export default function App() {
       group,
       month: monthName(month),
       reportDate: longDate(isoDay(meta.epoch, Math.min(START_DAY, run.current.lastDay || lastDay))),
+      recorded: REPLAY,
     });
   }, [meta, month, group, lastDay]);
 
@@ -461,6 +462,10 @@ export default function App() {
     if (!focus) return;
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const timer = setTimeout(() => {
+      if (focus === "top") {
+        window.scrollTo({ top: 0, behavior: calm ? "auto" : "smooth" });
+        return;
+      }
       const node = document.getElementById(focus);
       node?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: focus === "question" ? "end" : "start" });
     }, 350);
@@ -487,7 +492,7 @@ export default function App() {
   if (!meta || !clocks) {
     return (
       <main className="page">
-        <h1>Temporal Engine</h1>
+        <h1>Bitemporal Engine</h1>
         {error ? (
           <p className="error" role="alert">
             {error}. Start the engine with make demo, then reload.
@@ -523,7 +528,7 @@ export default function App() {
     <main className={step === null ? "page" : "page demo-on"}>
       <header className="masthead">
         <div>
-          <h1>Temporal Engine</h1>
+          <h1>Bitemporal Engine</h1>
           <p className="lede">See what a number was, what it is now, and which late events changed it.</p>
         </div>
         <div className="masthead-actions">
@@ -768,7 +773,7 @@ export default function App() {
               id="correct"
               wide
               title="Send a late correction"
-              note={`Adds one event to this machine's log, arriving on ${longDate(
+              note={`${REPLAY ? "Recorded: added one event to the log of the original run" : "Adds one event to this machine's log"}, arriving on ${longDate(
                 isoDay(meta.epoch, lastDay + 1),
               )}, the day after the newest event. The log is append-only, so "known then" cannot change.`}
             >
@@ -882,7 +887,7 @@ export default function App() {
           </div>
           <div className="demo-controls">
             <span>
-              Step {step + 1} of {steps.length}
+              {REPLAY ? "Recorded replay. " : ""}Step {step + 1} of {steps.length}
             </span>
             <button type="button" disabled={step === 0} onClick={() => { setPlaying(false); void goTo(step - 1); }}>
               Back
@@ -955,7 +960,7 @@ function RecomputeView({ result, sent, running }: { result: Recompute | null; se
           : "The maintained views differ from the recompute. This is a bug."}
       </p>
       <p className="caption">
-        Timed just now on this machine, once each. The recompute is the engine's own rules in Python. DuckDB is much
+        {REPLAY ? "Timed once each when this was recorded, not in your browser." : "Timed just now on this machine, once each."} The recompute is the engine's own rules in Python. DuckDB is much
         faster at this, as the benchmark below shows.
       </p>
     </>

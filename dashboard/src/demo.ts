@@ -21,11 +21,12 @@ export type DemoWords = {
   group: string;
   month: string;
   reportDate: string;
+  recorded: boolean; // true in the static replay, which must not claim to write anything
 };
 
 export type DemoStep = {
   tab: Tab;
-  focus: string; // the id of the element to bring into view
+  focus: string; // the id of the element to bring into view, or "top" for the top of the page
   title: string;
   text: string;
   seconds: number; // how long autoplay stays here
@@ -36,7 +37,7 @@ export function buildDemo(w: DemoWords): DemoStep[] {
   return [
     {
       tab: "compare",
-      focus: "question",
+      focus: "top",
       title: "Start with a report someone already read",
       text: `On ${w.reportDate}, the ${w.rate} for ${w.group} in ${w.month} read like this. Both answers match, because nothing has arrived since.`,
       seconds: 9,
@@ -70,7 +71,9 @@ export function buildDemo(w: DemoWords): DemoStep[] {
       tab: "trace",
       focus: "correct",
       title: "Send a correction a day after the log ends",
-      text: `The source says the rejection never happened. This writes a real retraction to the log. Nothing is edited or deleted.`,
+      text: w.recorded
+        ? `The source says the rejection never happened. This is a recording: the retraction was written to the log in the original run, and nothing is written now.`
+        : `The source says the rejection never happened. This writes a real retraction to the log. Nothing is edited or deleted.`,
       seconds: 10,
       run: (c) => c.sendRetraction(),
     },
