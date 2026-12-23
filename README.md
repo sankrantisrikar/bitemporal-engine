@@ -139,7 +139,7 @@ run of `make test-thorough` on 2026-12-23, 102 of 102 tests passed:
 
 - **The tests can fail.** `make mutation` plants 21 small bugs in the engine, one at a time. The
   suite fails for all 21.
-- **The dashboard is tested in a real browser.** 15 Playwright tests cover the guided demo on
+- **The dashboard is tested in a real browser.** 17 Playwright tests cover the guided demo on
   all three datasets, the correction form, dragging and keyboard control, a phone-sized
   screen, error states, automated accessibility checks in light and dark, and the replay.
 
