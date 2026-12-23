@@ -197,3 +197,44 @@ def entity_state(events: Sequence[Event], as_of: int) -> EntityState:
     if opened is None:
         return EntityState(Status.UNKNOWN)
     return EntityState(status, opened.group, opened.amount_cents, opened.day, first, settled_day)
+
+
+class Fate(enum.Enum):
+    """What one known event does to its entity's state as of a day."""
+
+    COUNTS = "counts"
+    AMENDED = "amended"  # counts, with the day, group or amount of its winning amend
+    VOIDED = "voided"
+    LATER = "later"  # happened after the as_of day
+    WAITING = "waiting"  # a correction whose target has not arrived
+    NO_EFFECT = "no_effect"  # the state would be the same without it
+
+
+def fates(events: Sequence[Event], as_of: int) -> dict[str, Fate]:
+    """The fate of each event, by event_id. Time O(k^2 log k) for k events on the entity.
+
+    "No effect" is decided by removing the event and comparing states, not by a second copy
+    of the lifecycle rules, so it cannot disagree with entity_state.
+    """
+    state = entity_state(events, as_of)
+    after_corrections = {f.event_id: f for f in facts(events)}
+    correctable = {e.event_id for e in events if e.kind in BUSINESS_KINDS}
+    amended = {e.target for e in events if e.kind is Kind.AMEND}
+    out: dict[str, Fate] = {}
+    for i, e in enumerate(events):
+        if e.kind in BUSINESS_KINDS:
+            fact = after_corrections.get(e.event_id)
+            if fact is None:
+                out[e.event_id] = Fate.VOIDED
+                continue
+            if fact.day > as_of:
+                out[e.event_id] = Fate.LATER
+                continue
+        elif e.target not in correctable:
+            out[e.event_id] = Fate.WAITING
+            continue
+        if entity_state([*events[:i], *events[i + 1 :]], as_of) == state:
+            out[e.event_id] = Fate.NO_EFFECT
+        else:
+            out[e.event_id] = Fate.AMENDED if e.event_id in amended else Fate.COUNTS
+    return out

@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from timemachine.events import Kind
+from timemachine.rules import Status
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class Dataset:
     entity_noun: str
     group_noun: str
     kind_names: dict[Kind, str]
+    status_names: dict[Status, str]
     rejection_label: str
     settle_label: str
     aging_label: str
@@ -70,6 +72,14 @@ CLAIMS = Dataset(
         Kind.REVERSE: "REVERSE",
         Kind.AMEND: "AMEND",
         Kind.VOID: "VOID",
+    },
+    status_names={
+        Status.UNKNOWN: "not known",
+        Status.OPEN: "submitted",
+        Status.REJECTED: "denied",
+        Status.CONTESTED: "appealed",
+        Status.SETTLED: "paid",
+        Status.REVERSED: "payment reversed",
     },
     rejection_label="Initial denial rate",
     settle_label="Days to payment",
@@ -113,6 +123,14 @@ CARDS = Dataset(
         Kind.AMEND: "AMEND",
         Kind.VOID: "VOID",
     },
+    status_names={
+        Status.UNKNOWN: "not known",
+        Status.OPEN: "authorized",
+        Status.REJECTED: "declined",
+        Status.CONTESTED: "retried",
+        Status.SETTLED: "settled",
+        Status.REVERSED: "charged back",
+    },
     rejection_label="Decline rate",
     settle_label="Days to settlement",
     aging_label="Unsettled and charged-back volume aging",
@@ -152,6 +170,14 @@ ORDERS = Dataset(
         Kind.REVERSE: "RETURN",
         Kind.AMEND: "AMEND",
         Kind.VOID: "VOID",
+    },
+    status_names={
+        Status.UNKNOWN: "not known",
+        Status.OPEN: "placed",
+        Status.REJECTED: "cancelled",
+        Status.CONTESTED: "reinstated",
+        Status.SETTLED: "delivered",
+        Status.REVERSED: "returned",
     },
     rejection_label="Cancellation rate",
     settle_label="Days to delivery",

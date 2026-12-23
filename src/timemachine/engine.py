@@ -10,6 +10,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
 from timemachine import checkpoint
@@ -49,6 +50,16 @@ class Contribution:
     @property
     def delta(self) -> int:
         return sum(self.by_x.values())
+
+
+@dataclass(frozen=True)
+class Change:
+    """One entity whose state on a day differs between two system times."""
+
+    entity_id: str
+    before: EntityState
+    after: EntityState
+    arrived: list[tuple[int, int, Event]]  # (seq, system_time, event) in between
 
 
 class Engine:
@@ -268,6 +279,34 @@ class Engine:
         """
         day = self.domain.days - 1 if as_of is None else as_of
         return entity_state(self.log.entity_events(entity_id, self.known_seq(as_known)), day)
+
+    def changes(self, as_of: int | None, from_known: int, to_known: int) -> list[Change]:
+        """Every entity whose state as of a day differs between two system times.
+
+        Only entities with an event in the window can differ, so only those are read.
+        Time O(w + m * (log n + k log k)) for w entries in the window on m entities.
+        """
+        day = self.domain.days - 1 if as_of is None else as_of
+        start, end = self.known_seq(from_known), self.known_seq(to_known)
+        out = []
+        for entity_id in self.log.entities_between(start, end):
+            rows = self.log.entity_log(entity_id, end)
+            before = entity_state([e for seq, _, e in rows if seq <= start], day)
+            after = entity_state([e for _, _, e in rows], day)
+            if before != after:
+                out.append(Change(entity_id, before, after, [r for r in rows if r[0] > start]))
+        return out
+
+    def recompute(self) -> Views:
+        """Rebuild the current views from every event, one entity at a time. O(n).
+
+        The slow path that incremental maintenance avoids. It reads the log and nothing else,
+        so comparing its result with the live views checks them.
+        """
+        views = Views(self.domain)
+        for _, rows in groupby(self.log.read_by_entity(self.log.head_seq), key=lambda r: r[0]):
+            views.apply(entity_atoms([Event.from_body(body) for _, body in rows], self.domain))
+        return views
 
     def metrics(self) -> Metrics:
         seqs = checkpoint.list_seqs(self._dir)

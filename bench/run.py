@@ -35,7 +35,6 @@ from timemachine.datasets import CLAIMS
 from timemachine.engine import Engine
 from timemachine.events import Domain, Event
 from timemachine.generator import Arrival, GenConfig, generate
-from timemachine.rules import entity_atoms
 from timemachine.views import Views
 
 DOMAIN = Domain(epoch=date(2025, 1, 1))
@@ -90,17 +89,7 @@ def _summary(seconds: list[float]) -> dict[str, float]:
 def python_rebuild(engine: Engine) -> tuple[float, Views]:
     """Full recompute using the engine's own rules: every entity once, into empty views."""
     started = time.perf_counter()
-    views = Views(DOMAIN)
-    current: str | None = None
-    events: list[Event] = []
-    for entity_id, body in engine.log.read_by_entity(engine.log.head_seq):
-        if entity_id != current:
-            if events:
-                views.apply(entity_atoms(events, DOMAIN))
-            current, events = entity_id, []
-        events.append(Event.from_body(body))
-    if events:
-        views.apply(entity_atoms(events, DOMAIN))
+    views = engine.recompute()
     return time.perf_counter() - started, views
 
 
