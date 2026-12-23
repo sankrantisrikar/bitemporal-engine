@@ -134,6 +134,24 @@ class EventLog:
         )
         return [Event.from_body(body) for (body,) in rows]
 
+    def entity_log(self, entity_id: str, upto_seq: int) -> list[tuple[int, int, Event]]:
+        """Like entity_events, with each event's seq and system_time. O(log n + k)."""
+        rows = self._conn.execute(
+            "SELECT seq, system_time, body FROM events WHERE entity_id = ? AND seq <= ? "
+            "ORDER BY seq",
+            (entity_id, upto_seq),
+        )
+        return [(seq, system_time, Event.from_body(body)) for seq, system_time, body in rows]
+
+    def entities_between(self, after_seq: int, upto_seq: int) -> list[str]:
+        """Entities with an event in (after_seq, upto_seq], by first arrival. O(rows)."""
+        rows = self._conn.execute(
+            "SELECT entity_id FROM events WHERE seq > ? AND seq <= ? "
+            "GROUP BY entity_id ORDER BY MIN(seq)",
+            (after_seq, upto_seq),
+        )
+        return [entity_id for (entity_id,) in rows]
+
     def chain_at(self, seq: int) -> bytes | None:
         """The chain hash stored at seq. GENESIS for 0, None if there is no such row."""
         if seq == 0:
@@ -170,6 +188,15 @@ class EventLog:
             "  MAX(0, system_time / 86400000000 - ? - valid_day) / ?, COUNT(*) "
             "FROM events WHERE seq <= ? GROUP BY 1, 2 ORDER BY 1, 2",
             (day_bin, epoch_unix_day, lag_bin, upto_seq),
+        )
+        return [(int(a), int(b), int(c)) for a, b, c in rows]
+
+    def plane(self, epoch_unix_day: int, day_bin: int) -> list[tuple[int, int, int]]:
+        """Counts by (valid day bin, arrival day bin), both from the epoch. One scan, O(n)."""
+        rows = self._conn.execute(
+            "SELECT valid_day / ?, (system_time / 86400000000 - ?) / ?, COUNT(*) "
+            "FROM events GROUP BY 1, 2 ORDER BY 1, 2",
+            (day_bin, epoch_unix_day, day_bin),
         )
         return [(int(a), int(b), int(c)) for a, b, c in rows]
 

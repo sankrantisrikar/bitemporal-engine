@@ -1,0 +1,471 @@
+{
+  "run_at": "2026-12-23T16:54:43+00:00",
+  "command": "python -m bench.refresh ",
+  "hardware": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memory_gb": 16,
+    "machine": "arm64",
+    "os": "Darwin 27.0.0",
+    "python": "3.13.5",
+    "sqlite": "3.45.3",
+    "duckdb": "2.0.1"
+  },
+  "conditions": {
+    "dataset": "claims (synthetic)",
+    "refresh": "append B new events durably, then answer all three views for one day",
+    "isolation": "one process per case, cases run one at a time",
+    "peak_rss": "ru_maxrss of the case's process, including the interpreter",
+    "engine": "SQLite synchronous=FULL, checkpoint every 5000 events",
+    "duckdb": "database file on disk, default settings, all cores, no duplicate check"
+  },
+  "sizes": [
+    {
+      "events": 10000,
+      "cases": [
+        {
+          "batch": 1,
+          "duckdb_over_engine": 90.32466529907614,
+          "engine": {
+            "system": "engine",
+            "batch": 1,
+            "rounds": 50,
+            "refresh_s": {
+              "median": 0.00016833349945954978,
+              "min": 0.00013579201186075807,
+              "max": 0.0005849580047652125
+            },
+            "ingest_median_s": 0.00010712449147831649,
+            "answer_median_s": 6.158350151963532e-05,
+            "peak_rss_mb": 120.125,
+            "disk_mb": 4.233315467834473,
+            "events_at_end": 10050,
+            "answer_digest": "a64303d64fd72237b19baebc611123519333420f42838f07c921c81d612431c1"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 1,
+            "rounds": 50,
+            "refresh_s": {
+              "median": 0.015204666997306049,
+              "min": 0.014247457991586998,
+              "max": 0.04131812500418164
+            },
+            "ingest_median_s": 0.0006333539931802079,
+            "answer_median_s": 0.014528666506521404,
+            "peak_rss_mb": 201.0625,
+            "disk_mb": 1.26171875,
+            "events_at_end": 10050,
+            "answer_digest": "a64303d64fd72237b19baebc611123519333420f42838f07c921c81d612431c1"
+          }
+        },
+        {
+          "batch": 100,
+          "duckdb_over_engine": 4.265659773164381,
+          "engine": {
+            "system": "engine",
+            "batch": 100,
+            "rounds": 15,
+            "refresh_s": {
+              "median": 0.004167458013398573,
+              "min": 0.003849458007607609,
+              "max": 0.006473041023127735
+            },
+            "ingest_median_s": 0.004100666003068909,
+            "answer_median_s": 6.716701318509877e-05,
+            "peak_rss_mb": 122.4375,
+            "disk_mb": 4.791909217834473,
+            "events_at_end": 11500,
+            "answer_digest": "9596571021f790b99a5ebd22d98689f75fca13a366f6f8c85ce15d5b7336f316"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 100,
+            "rounds": 15,
+            "refresh_s": {
+              "median": 0.017776958004105836,
+              "min": 0.01711087499279529,
+              "max": 0.02028366702143103
+            },
+            "ingest_median_s": 0.0027188329841010273,
+            "answer_median_s": 0.015112875000340864,
+            "peak_rss_mb": 163.703125,
+            "disk_mb": 1.26171875,
+            "events_at_end": 11500,
+            "answer_digest": "9596571021f790b99a5ebd22d98689f75fca13a366f6f8c85ce15d5b7336f316"
+          }
+        },
+        {
+          "batch": 1000,
+          "duckdb_over_engine": 0.8271156973927685,
+          "engine": {
+            "system": "engine",
+            "batch": 1000,
+            "rounds": 9,
+            "refresh_s": {
+              "median": 0.03753208299167454,
+              "min": 0.03434004099108279,
+              "max": 0.09545679201255552
+            },
+            "ingest_median_s": 0.03742870799032971,
+            "answer_median_s": 9.987500379793346e-05,
+            "peak_rss_mb": 177.1875,
+            "disk_mb": 7.738651275634766,
+            "events_at_end": 19000,
+            "answer_digest": "9b0ebd4d9bbff6215a34c922df03b12ab0f6f9bae1287989aebc0e17266d494f"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 1000,
+            "rounds": 9,
+            "refresh_s": {
+              "median": 0.031043374998262152,
+              "min": 0.030015041993465275,
+              "max": 0.0340973750280682
+            },
+            "ingest_median_s": 0.013362458004849032,
+            "answer_median_s": 0.01775695799733512,
+            "peak_rss_mb": 172.125,
+            "disk_mb": 1.76171875,
+            "events_at_end": 19000,
+            "answer_digest": "9b0ebd4d9bbff6215a34c922df03b12ab0f6f9bae1287989aebc0e17266d494f"
+          }
+        },
+        {
+          "batch": 10000,
+          "duckdb_over_engine": 0.22563718576761943,
+          "engine": {
+            "system": "engine",
+            "batch": 10000,
+            "rounds": 5,
+            "refresh_s": {
+              "median": 0.5110486669873353,
+              "min": 0.4661447090038564,
+              "max": 0.5212374999828171
+            },
+            "ingest_median_s": 0.5108625839930028,
+            "answer_median_s": 0.0001672919897828251,
+            "peak_rss_mb": 427.34375,
+            "disk_mb": 24.178627967834473,
+            "events_at_end": 60000,
+            "answer_digest": "7684f59819e04bd9099e3c5cfd975b1c3f150c1dc0e9223a7c99b5a0c56d7396"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 10000,
+            "rounds": 5,
+            "refresh_s": {
+              "median": 0.11531158300931565,
+              "min": 0.1060515410208609,
+              "max": 0.12408712500473484
+            },
+            "ingest_median_s": 0.08356008300324902,
+            "answer_median_s": 0.03148691699607298,
+            "peak_rss_mb": 226.234375,
+            "disk_mb": 4.01171875,
+            "events_at_end": 60000,
+            "answer_digest": "7684f59819e04bd9099e3c5cfd975b1c3f150c1dc0e9223a7c99b5a0c56d7396"
+          }
+        }
+      ]
+    },
+    {
+      "events": 100000,
+      "cases": [
+        {
+          "batch": 1,
+          "duckdb_over_engine": 281.69780497499005,
+          "engine": {
+            "system": "engine",
+            "batch": 1,
+            "rounds": 50,
+            "refresh_s": {
+              "median": 0.00023285450879484415,
+              "min": 0.00020383301307447255,
+              "max": 0.0006042909808456898
+            },
+            "ingest_median_s": 0.00011854148760903627,
+            "answer_median_s": 0.00011360451753716916,
+            "peak_rss_mb": 123.953125,
+            "disk_mb": 39.8036527633667,
+            "events_at_end": 100050,
+            "answer_digest": "722d1a364c09902219d9735e09b4f4b19e51ef771449db04ddfe2e9164e2df45"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 1,
+            "rounds": 50,
+            "refresh_s": {
+              "median": 0.06559460400603712,
+              "min": 0.06211020800401457,
+              "max": 0.06860433300607838
+            },
+            "ingest_median_s": 0.0009366250014863908,
+            "answer_median_s": 0.06465754150121938,
+            "peak_rss_mb": 388.71875,
+            "disk_mb": 5.01171875,
+            "events_at_end": 100050,
+            "answer_digest": "722d1a364c09902219d9735e09b4f4b19e51ef771449db04ddfe2e9164e2df45"
+          }
+        },
+        {
+          "batch": 100,
+          "duckdb_over_engine": 13.339352163200887,
+          "engine": {
+            "system": "engine",
+            "batch": 100,
+            "rounds": 15,
+            "refresh_s": {
+              "median": 0.0049428749771323055,
+              "min": 0.004445500002475455,
+              "max": 0.015442999982042238
+            },
+            "ingest_median_s": 0.004805624979780987,
+            "answer_median_s": 0.0001289999927394092,
+            "peak_rss_mb": 126.046875,
+            "disk_mb": 40.3661527633667,
+            "events_at_end": 101500,
+            "answer_digest": "5b736eee9c4dfb24223eec2611394589d7ef6232e27632f356e9b6dda4107277"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 100,
+            "rounds": 15,
+            "refresh_s": {
+              "median": 0.06593475001864135,
+              "min": 0.06462587497662753,
+              "max": 0.06749216598109342
+            },
+            "ingest_median_s": 0.0029505830025300384,
+            "answer_median_s": 0.06298929199692793,
+            "peak_rss_mb": 304.40625,
+            "disk_mb": 5.01171875,
+            "events_at_end": 101500,
+            "answer_digest": "5b736eee9c4dfb24223eec2611394589d7ef6232e27632f356e9b6dda4107277"
+          }
+        },
+        {
+          "batch": 1000,
+          "duckdb_over_engine": 1.3516014337643232,
+          "engine": {
+            "system": "engine",
+            "batch": 1000,
+            "rounds": 9,
+            "refresh_s": {
+              "median": 0.058695957995951176,
+              "min": 0.056869833992095664,
+              "max": 0.12445795800886117
+            },
+            "ingest_median_s": 0.05855233297916129,
+            "answer_median_s": 0.0001468330156058073,
+            "peak_rss_mb": 154.75,
+            "disk_mb": 43.28116226196289,
+            "events_at_end": 109000,
+            "answer_digest": "0f3ec21c73088245c7a7aaa0dda4add0949ba0a511ae809a1f42d1a52a459faf"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 1000,
+            "rounds": 9,
+            "refresh_s": {
+              "median": 0.0793335409834981,
+              "min": 0.07611883300705813,
+              "max": 0.0802257499890402
+            },
+            "ingest_median_s": 0.013653374975547194,
+            "answer_median_s": 0.0656801660079509,
+            "peak_rss_mb": 292.296875,
+            "disk_mb": 5.51171875,
+            "events_at_end": 109000,
+            "answer_digest": "0f3ec21c73088245c7a7aaa0dda4add0949ba0a511ae809a1f42d1a52a459faf"
+          }
+        },
+        {
+          "batch": 10000,
+          "duckdb_over_engine": 0.2872150136552855,
+          "engine": {
+            "system": "engine",
+            "batch": 10000,
+            "rounds": 5,
+            "refresh_s": {
+              "median": 0.5470286250056233,
+              "min": 0.5419544999895152,
+              "max": 0.5677038750145584
+            },
+            "ingest_median_s": 0.5466863750189077,
+            "answer_median_s": 0.00017254200065508485,
+            "peak_rss_mb": 215.921875,
+            "disk_mb": 59.295992851257324,
+            "events_at_end": 150000,
+            "answer_digest": "2d9d55589c331fb4880c1368100e95d07f234d97d51d40303c9134b00f583da0"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 10000,
+            "rounds": 5,
+            "refresh_s": {
+              "median": 0.15711483400082216,
+              "min": 0.15344195801299065,
+              "max": 0.16476233399589546
+            },
+            "ingest_median_s": 0.08366420801030472,
+            "answer_median_s": 0.07387437502620742,
+            "peak_rss_mb": 325.609375,
+            "disk_mb": 7.26171875,
+            "events_at_end": 150000,
+            "answer_digest": "2d9d55589c331fb4880c1368100e95d07f234d97d51d40303c9134b00f583da0"
+          }
+        }
+      ]
+    },
+    {
+      "events": 1000000,
+      "cases": [
+        {
+          "batch": 1,
+          "duckdb_over_engine": 643.084058876029,
+          "engine": {
+            "system": "engine",
+            "batch": 1,
+            "rounds": 50,
+            "refresh_s": {
+              "median": 0.00030093749228399247,
+              "min": 0.00022258301032707095,
+              "max": 0.0028473750280681998
+            },
+            "ingest_median_s": 0.00017785401723813266,
+            "answer_median_s": 0.00011741650814656168,
+            "peak_rss_mb": 124.390625,
+            "disk_mb": 388.9012670516968,
+            "events_at_end": 1000050,
+            "answer_digest": "d7f2492714ce5be72016261cd26c14a43cc5f528dd4409df6ef663007e6fa83c"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 1,
+            "rounds": 50,
+            "refresh_s": {
+              "median": 0.19352810400596354,
+              "min": 0.18331637501250952,
+              "max": 0.22134258397272788
+            },
+            "ingest_median_s": 0.0010193539928877726,
+            "answer_median_s": 0.19256264599971473,
+            "peak_rss_mb": 847.640625,
+            "disk_mb": 45.76171875,
+            "events_at_end": 1000050,
+            "answer_digest": "d7f2492714ce5be72016261cd26c14a43cc5f528dd4409df6ef663007e6fa83c"
+          }
+        },
+        {
+          "batch": 100,
+          "duckdb_over_engine": 38.767813050179825,
+          "engine": {
+            "system": "engine",
+            "batch": 100,
+            "rounds": 15,
+            "refresh_s": {
+              "median": 0.005034375004470348,
+              "min": 0.004647416993975639,
+              "max": 0.021753541979705915
+            },
+            "ingest_median_s": 0.004909375013085082,
+            "answer_median_s": 0.00012674997560679913,
+            "peak_rss_mb": 128.046875,
+            "disk_mb": 389.4715795516968,
+            "events_at_end": 1001500,
+            "answer_digest": "367e2702ee991d45c0a83d02a28dd9a3136352d003191047c07ded495e8cfd75"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 100,
+            "rounds": 15,
+            "refresh_s": {
+              "median": 0.19517170899780467,
+              "min": 0.18614249999518506,
+              "max": 0.21378491699579172
+            },
+            "ingest_median_s": 0.0027868330071214586,
+            "answer_median_s": 0.1923821670061443,
+            "peak_rss_mb": 834.453125,
+            "disk_mb": 45.76171875,
+            "events_at_end": 1001500,
+            "answer_digest": "367e2702ee991d45c0a83d02a28dd9a3136352d003191047c07ded495e8cfd75"
+          }
+        },
+        {
+          "batch": 1000,
+          "duckdb_over_engine": 2.8133433092691575,
+          "engine": {
+            "system": "engine",
+            "batch": 1000,
+            "rounds": 9,
+            "refresh_s": {
+              "median": 0.07334387500304729,
+              "min": 0.07050479197641835,
+              "max": 0.1448005000129342
+            },
+            "ingest_median_s": 0.07319858300616033,
+            "answer_median_s": 0.00015187502140179276,
+            "peak_rss_mb": 154.921875,
+            "disk_mb": 392.4097328186035,
+            "events_at_end": 1009000,
+            "answer_digest": "b84288f85c45312983cdb7c3979ef0ed879d5ee692729a160087d09a49c58dd2"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 1000,
+            "rounds": 9,
+            "refresh_s": {
+              "median": 0.2063415000156965,
+              "min": 0.20323591699707322,
+              "max": 0.2166468750219792
+            },
+            "ingest_median_s": 0.013473750004777685,
+            "answer_median_s": 0.19305491700652055,
+            "peak_rss_mb": 784.71875,
+            "disk_mb": 46.26171875,
+            "events_at_end": 1009000,
+            "answer_digest": "b84288f85c45312983cdb7c3979ef0ed879d5ee692729a160087d09a49c58dd2"
+          }
+        },
+        {
+          "batch": 10000,
+          "duckdb_over_engine": 0.4060476822517245,
+          "engine": {
+            "system": "engine",
+            "batch": 10000,
+            "rounds": 5,
+            "refresh_s": {
+              "median": 0.720654792006826,
+              "min": 0.705055666010594,
+              "max": 0.7384207090071868
+            },
+            "ingest_median_s": 0.7204840839840472,
+            "answer_median_s": 0.00017070802277885377,
+            "peak_rss_mb": 227.015625,
+            "disk_mb": 408.3637924194336,
+            "events_at_end": 1050000,
+            "answer_digest": "e4f989952f999f4eba4402b8f54e63b6b560d5ab6758c074bb5c09b2b695a6c6"
+          },
+          "duckdb": {
+            "system": "duckdb",
+            "batch": 10000,
+            "rounds": 5,
+            "refresh_s": {
+              "median": 0.2926202079979703,
+              "min": 0.2800405000161845,
+              "max": 0.29907258399180137
+            },
+            "ingest_median_s": 0.0830503330216743,
+            "answer_median_s": 0.20956987497629598,
+            "peak_rss_mb": 789.90625,
+            "disk_mb": 48.76171875,
+            "events_at_end": 1050000,
+            "answer_digest": "e4f989952f999f4eba4402b8f54e63b6b560d5ab6758c074bb5c09b2b695a6c6"
+          }
+        }
+      ]
+    }
+  ]
+}

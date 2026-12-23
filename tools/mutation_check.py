@@ -6,12 +6,17 @@ fails for every mutant. Run with: python tools/mutation_check.py
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 SRC = ROOT / "src" / "timemachine"
+IGNORE = shutil.ignore_patterns("__pycache__")
 
 # (file, original text, mutated text, what is wrong)
 MUTANTS = [
@@ -117,31 +122,81 @@ MUTANTS = [
         "            if applied == seq:",
         "a checkpoint from a different log is accepted",
     ),
+    (
+        "engine.py",
+        "            before = entity_state([e for seq, _, e in rows if seq <= start], day)",
+        "            before = entity_state([e for seq, _, e in rows if seq < start], day)",
+        "the changed-row diff forgets the last event known then",
+    ),
+    (
+        "log.py",
+        "SELECT entity_id FROM events WHERE seq > ? AND seq <= ? ",
+        "SELECT entity_id FROM events WHERE seq > ? AND seq < ? ",
+        "the changed-row diff misses the newest arrival",
+    ),
+    (
+        "rules.py",
+        "            if fact.day > as_of:",
+        "            if fact.day >= as_of:",
+        "an event on the as_of day itself is shown as later",
+    ),
+    (
+        "rules.py",
+        "        elif e.target not in correctable:",
+        "        elif False:",
+        "a correction with no target is not shown as waiting",
+    ),
 ]
 
 
+def suite_fails(edit: tuple[str, str, str] | None) -> bool:
+    """Run the tests in a private copy of the project, with one edit made to the engine.
+
+    A copy per run lets several run at once and never touches the working tree.
+    """
+    with tempfile.TemporaryDirectory(prefix="mutant-") as name:
+        copy = Path(name)
+        for part in ("src", "tests", "bench"):
+            shutil.copytree(ROOT / part, copy / part, ignore=IGNORE)
+        for file in ("pyproject.toml", "README.md"):
+            shutil.copy(ROOT / file, copy)
+        if edit is not None:
+            path = copy / "src" / "timemachine" / edit[0]
+            path.write_text(path.read_text().replace(edit[1], edit[2]))
+        # PYTHONPATH comes before the installed package, so the copy is what gets tested.
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider"],
+            cwd=copy,
+            env={**os.environ, "PYTHONPATH": str(copy / "src")},
+            capture_output=True,
+        )
+        return result.returncode != 0
+
+
 def main() -> int:
-    survived = []
+    survived, ready = [], []
     for name, original, mutated, what in MUTANTS:
-        path = SRC / name
-        text = path.read_text()
-        if text.count(original) != 1:
+        if (SRC / name).read_text().count(original) == 1:
+            ready.append((name, original, mutated, what))
+        else:
             print(f"STALE   {name}: {what} (the original text is not there exactly once)")
             survived.append(what)
-            continue
-        path.write_text(text.replace(original, mutated))
-        try:
-            result = subprocess.run(
-                [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider"],
-                cwd=ROOT,
-                capture_output=True,
-            )
-        finally:
-            path.write_text(text)
-        killed = result.returncode != 0
-        print(f"{'killed  ' if killed else 'SURVIVED'} {name}: {what}")
-        if not killed:
-            survived.append(what)
+    workers = int(os.environ.get("MUTATION_WORKERS", max(1, min(5, (os.cpu_count() or 2) // 2))))
+    with ThreadPoolExecutor(workers) as pool:
+        control = pool.submit(suite_fails, None)
+        runs = [pool.submit(suite_fails, m[:3]) for m in ready]
+        # Without this, a copy that cannot run at all would look like a kill.
+        if control.result():
+            for run in runs:
+                run.cancel()
+            print("The unmutated copy fails its tests, so no result here would mean anything.")
+            return 1
+        print("control  the unmutated copy passes", flush=True)
+        for (name, _, _, what), run in zip(ready, runs, strict=True):
+            killed = run.result()
+            print(f"{'killed  ' if killed else 'SURVIVED'} {name}: {what}", flush=True)
+            if not killed:
+                survived.append(what)
     print(f"{len(MUTANTS) - len(survived)} of {len(MUTANTS)} mutants killed")
     return 1 if survived else 0
 

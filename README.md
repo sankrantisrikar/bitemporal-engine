@@ -1,215 +1,157 @@
-# Time machine: a bitemporal engine with incremental views
+# Temporal Engine
 
-**All data in this project is synthetic.** It is generated from a seed. No real claims,
-payments, orders or people appear anywhere.
+**See what a number was, what it is now, and which late events changed it.**
+
+A bitemporal data engine with incremental views, historical replay and exact explanations of
+late corrections. It runs three synthetic datasets: healthcare claims, card payments and
+e-commerce orders.
+
+> **All data in this project is synthetic.** It is generated from a seed. No real claims,
+> payments, orders, companies or people appear anywhere.
+
+**[Open the demo in your browser](https://sankrantisrikar.github.io/temporal-engine/)**. It is a replay: it
+plays recorded responses, with no engine behind it. The quickstart below runs the real one.
+
+[![The guided demo: a late correction changes today's answer and leaves the old report alone](docs/media/guided-demo.gif)](docs/media/guided-demo.mp4)
+
+*A recording of the guided demo on the live app, about 80 seconds, at normal speed and not edited. Select it for the video.*
 
 ## The problem
 
 Operational data is never final. A claim is submitted, denied, appealed, paid, then reversed
 weeks later, and the events arrive late, out of order and more than once. So every reported
-number gets restated, and "what was March's denial rate?" has a different answer from "what
-did we report as March's denial rate on April 5th?". This engine answers both, exactly and
-reproducibly, and keeps the answers current by processing only the change. It also says
-which events account for the difference between two reports. The same engine runs three
-synthetic datasets: healthcare claims, card payments and e-commerce orders.
+number gets restated, and "what was August's denial rate?" has a different answer from "what
+did we report as August's denial rate on October 28?".
 
-![The dashboard](docs/img/dashboard.png)
+This engine answers both, exactly. It keeps the answers current by processing only the change,
+and it lists the events that account for the difference between two reports.
 
-## Run it
+![Compare: every event by when it happened and when it arrived, with the two answers beside it](docs/media/compare.png)
+
+Orange is what was known **then**. Blue is what is known **now**. Each answer uses only the
+events inside its shaded rectangle: left of the as-of day, and below its known day.
+
+## How it works
+
+```mermaid
+flowchart LR
+    S["Events<br/>late, repeated, corrected"] --> L[("Append-only log<br/>SQLite, hash chained")]
+    L -->|"one record's events"| D["Difference<br/>its atoms before and after"]
+    D -->|"only what changed"| V["Three live views<br/>nested Fenwick trees"]
+    V -->|"every 1,000 events"| C[("Checkpoints")]
+    C -->|"load, then replay the log"| P["The views as known<br/>at any past moment"]
+    L --> P
+    V --> A["API and dashboard"]
+    P --> A
+```
+
+1. **An append-only log.** An event's id is a hash of its content, so a repeat is stored once.
+   A hash chain detects tampering.
+2. **Two times.** *Valid time* is the day something happened. *Transaction time* is the log
+   position when the system heard. A reversal is an event in the world. A correction or
+   retraction changes what we believe about the past.
+3. **Incremental views.** Rejection rate by group and month, median and 90th percentile days
+   to settle, and open amounts by age. Percentiles stay exact when values are deleted.
+4. **One path for recovery and history.** Load a checkpoint, replay the log. A crash and an
+   "as known in October" question use the same code.
+
+[DESIGN.md](DESIGN.md) has the full design and an example worked by hand.
+[docs/adr](docs/adr) records what was rejected and why.
+
+## Quickstart
 
 ```
-git clone https://github.com/sankrantisrikar/claims-time-machine && cd claims-time-machine
+git clone https://github.com/sankrantisrikar/temporal-engine && cd temporal-engine
 docker compose up
-open http://localhost:8000
 ```
 
-Without Docker: `make install`, then `make demo`. Built and tested with Python 3.13 and
-Node 24. Other versions were not tried.
+Open http://localhost:8000 and choose **Start the guided demo**. No account or key is needed.
 
-Other commands: `make test`, `make test-thorough`, `make lint`, `make bench`.
+Without Docker: `make install`, then `make demo`. Built and tested with Python 3.13 and Node
+24. `make replay` plays a recording of the demo with no engine running.
 
-## What is in it
-
-Three components.
-
-| Component | What it is |
+| Tab | What you can do |
 |---|---|
-| `src/timemachine/` | The engine. Typed Python, standard library only. About 1,700 lines. |
-| `src/timemachine_api/` | A FastAPI app with nine endpoints. It also serves the dashboard. |
-| `dashboard/` | One React page with Observable Plot charts. |
+| Compare | Set the as-of day and two known days. See both answers, the events between them and every record that changed. |
+| Trace a record | See one record's events and what each does then and now. Send a real correction. |
+| Reports | The three views and how late events arrive, as known then or now. |
+| Engine | Recompute everything and compare, kill the engine mid-stream, read the benchmarks. |
 
-The four ideas in the engine:
+![Trace: one claim, with what each of its events does to the answer then and now](docs/media/trace.png)
 
-1. **An append-only log** in one SQLite file. Events are identified by a hash of their
-   content, so a repeated delivery is stored once. A hash chain detects tampering.
-2. **Two timelines.** Valid time is the day something happened. System time is the log
-   position when we heard. Reversals live on valid time. Corrections and retractions live
-   on system time.
-3. **Incremental views.** Denial rate by payer and month, median and 90th percentile days
-   to payment, and receivables aging. Each event changes only what it changes. Percentiles
-   stay exact when values are deleted, using a Fenwick tree of Fenwick trees.
-4. **Deterministic recovery.** Checkpoints plus log replay. The same path answers "as
-   known" queries.
+## Results
 
-Read `DESIGN.md` for the design and a worked example, `docs/WALKTHROUGH.md` for a guided
-tour with hard questions, `docs/adr/` for the decisions and what was rejected, and
-`docs/postmortem.md` for what went wrong during the build.
+### Incremental against a DuckDB recompute
 
-## Measured results
+The same job for both: store new events on disk, then answer all three views. Equal answers
+are required before a time is reported.
 
-Every number below comes from `python -m bench.run`, run on 2026-12-18. The raw output is in
-`bench/results/`.
-
-**Hardware and conditions.** Apple M4 laptop, 10 cores, 16 GB RAM, macOS (Darwin 27.0.0),
-Python 3.13.5, SQLite 3.45.3, DuckDB 2.0.1. Synthetic claims dataset, 1,024 day calendar.
-SQLite `synchronous=FULL`. Checkpoint every 5,000 events. One run, not repeated. Other light
-work (editing, small builds) was running on the laptop during the run, so treat the figures
-as good to roughly 10 to 20 percent.
-
-### 1. One incremental update against a full recompute
-
-"One update" is one event ingested durably and applied to all three views (mean of 2,000
-single-event ingests). The recomputes rebuild all three views from all events.
-
-| Events in log | One update: mean (p50, p95) | Full recompute, DuckDB | Full recompute, Python | DuckDB recompute / one update | Python recompute / one update |
+| Events in log | New events per refresh | Engine | DuckDB recompute | Faster | Peak memory: engine, DuckDB |
 |---|---|---|---|---|---|
-| 11,962 | 89 µs (76, 129) | 0.014 s | 0.23 s | 162 | 2,591 |
-| 101,951 | 96 µs (76, 102) | 0.063 s | 1.83 s | 651 | 19,050 |
-| 1,001,958 | 104 µs (78, 105) | 0.216 s | 18.1 s | 2,075 | 173,861 |
-| 10,001,965 | 126 µs (83, 288) | 2.68 s | 230 s | 21,338 | 1,833,567 |
+| 10,000 | 1 | 0.17 ms | 15 ms | engine, 90.3 times | 120 MB, 201 MB |
+| 10,000 | 100 | 4.17 ms | 18 ms | engine, 4.3 times | 122 MB, 164 MB |
+| 10,000 | 1,000 | 38 ms | 31 ms | DuckDB, 1.2 times | 177 MB, 172 MB |
+| 10,000 | 10,000 | 511 ms | 115 ms | DuckDB, 4.4 times | 427 MB, 226 MB |
+| 100,000 | 1 | 0.23 ms | 66 ms | engine, 281.7 times | 124 MB, 389 MB |
+| 100,000 | 100 | 4.94 ms | 66 ms | engine, 13.3 times | 126 MB, 304 MB |
+| 100,000 | 1,000 | 59 ms | 79 ms | engine, 1.4 times | 155 MB, 292 MB |
+| 100,000 | 10,000 | 547 ms | 157 ms | DuckDB, 3.5 times | 216 MB, 326 MB |
+| 1,000,000 | 1 | 0.30 ms | 194 ms | engine, 643.1 times | 124 MB, 848 MB |
+| 1,000,000 | 100 | 5.03 ms | 195 ms | engine, 38.8 times | 128 MB, 834 MB |
+| 1,000,000 | 1,000 | 73 ms | 206 ms | engine, 2.8 times | 155 MB, 785 MB |
+| 1,000,000 | 10,000 | 721 ms | 293 ms | DuckDB, 2.5 times | 227 MB, 790 MB |
 
-How each grows as the log grows 836 times:
+Median of 5 to 50 refreshes per row, on an Apple M4 laptop with 10 cores and 16 GB, on
+2026-12-23. DuckDB used all cores. The engine used one.
 
-- **One update:** mean 1.4 times slower, median 1.1 times slower. Close to flat, as the
-  design predicts (`O(log n)` for the index read, the rest independent of `n`).
-- **DuckDB recompute:** 187 times slower.
-- **Python recompute:** 1,003 times slower.
+- **Refresh often and incremental wins, by more as the log grows.** With 1 million events and
+  one new event per refresh, it took 0.30 ms against 194 ms.
+- **Load a large batch before each refresh and DuckDB wins.** At 10,000 new events it was
+  faster at every size, by 2.5 to 4.4 times. The crossover is near 1,000 new events with a log
+  of 10,000 to 100,000, and higher with 1 million.
+- **Memory.** At 1 million events the engine peaked at 124 to 227 MB and DuckDB at 785 to
+  848 MB. With a small log and a large batch it is the other way round: 427 MB against 226 MB.
+- **Disk.** The engine is bigger: 389 MB against 46 MB at 1 million events. It keeps every event's
+  body, two hashes and two indexes.
 
-**Where incremental loses.** The ratio column is also a break-even batch size. If you
-refresh the views once per batch, incremental costs one update per event. At 1 million
-events, a batch of more than about 2,075 events is cheaper to handle by recomputing
-everything in DuckDB. At 10 million, more than about 21,000. For a nightly bulk load, a
-DuckDB recompute beats this engine. Incremental is the better choice when reads follow
-writes closely, and when you need what the recompute does not give: any "as of" day in
-microseconds, "as known" history, and exact explanations of a change.
+![Refresh time by batch size at three log sizes](docs/media/refresh.png)
 
-Notes on fairness:
+[docs/benchmarks.md](docs/benchmarks.md) has the method, the fairness notes, recovery times,
+query latency and growth to 10 million events.
 
-- The DuckDB time is the query only, median of 3, with events already loaded in memory.
-  Exporting the events from SQLite and loading them took 0.1 s, 0.9 s, 9.1 s and 116.5 s at
-  the four sizes, mostly in my Python export code.
-- The DuckDB query answers one "as of" day. Its answers were checked equal to the engine's
-  before timing.
-- The Python recompute uses the engine's own rules, one entity at a time. A separate naive
-  oracle took 0.08 s, 0.71 s and 8.2 s at the first three sizes (from a second run,
-  `results_rerun_to_1m.json`). At 10 million it was **not run**: it holds every event in
-  memory.
-- The engine is pure Python. DuckDB is vectorized C++ on 10 cores.
+### Tests
 
-### 2. Ingest throughput
-
-| Events in log | Batches of 1,000 | One event per call |
-|---|---|---|
-| up to 12 thousand | 14,536 events/s | 11,284 events/s |
-| up to 102 thousand | 15,429 events/s | 10,402 events/s |
-| up to 1.0 million | 11,220 events/s | 9,585 events/s |
-| up to 10.0 million | 9,116 events/s | 7,961 events/s |
-
-Durable append plus view update, including a checkpoint every 5,000 events. The batched
-figure is over the whole growth phase to that size. The view update alone was 36 to 39 µs
-per event at every size.
-
-### 3. Query latency
-
-| Events in log | "As of" on live views: p50 (p95) | Time travel, "as of" and "as known": p50 (p95) |
-|---|---|---|
-| 11,962 | 105 µs (137) | 78 ms (169) |
-| 101,951 | 174 µs (219) | 96 ms (166) |
-| 1,001,958 | 195 µs (262) | 97 ms (172) |
-| 10,001,965 | 192 µs (243) | 148 ms (236) |
-
-Each query returns all three views. 200 queries per cell. Time-travel queries hit scattered
-log positions with a cache of 4 past states, so nearly every one loads a checkpoint and
-replays up to 5,000 events. A closer checkpoint spacing makes them faster and uses more
-disk. The dashboard uses a spacing of 1,000.
-
-### 4. Recovery time
-
-View state is fixed size (30 to 32 MB here, set by the calendar, not by the event count).
-So recovery time depends on how many events must be replayed, not on the log size.
-
-| Events in log | From newest checkpoint (about 1,960 events replayed) | No checkpoint, full replay |
-|---|---|---|
-| 11,962 | 0.075 s | 0.36 s |
-| 101,951 | 0.083 s | 3.0 s |
-| 1,001,958 | 0.086 s | 30.8 s |
-| 10,001,965 | 0.107 s | not run |
-
-Full replay figures are from the second run (`results_rerun_to_1m.json`). Log size on disk
-was 5 MB, 41 MB, 407 MB and 4.1 GB.
-
-### 5. What the tests covered
-
-From one run of `make test-thorough` (3,000 examples per property) on the same machine:
+Every engine answer is compared with a separate, deliberately simple batch implementation (the
+oracle) on random histories full of late, repeated, reordered and corrected events. From one
+run of `make test-thorough` on 2026-12-23, 102 of 102 tests passed:
 
 | Property | Coverage in that run |
 |---|---|
-| Order independence | 3,103 generated histories |
-| Idempotence | 3,102 histories |
-| Incremental equals batch | 3,000 histories, checked after each of 20,851 single events |
-| Bitemporal consistency, views | 3,000 histories |
-| Bitemporal consistency, single entities | 3,000 histories |
-| Determinism | 3,000 histories |
-| Crash safety, random | 3,243 histories |
-| Crash safety, exhaustive | every one of the 380 write-boundary hits of one generated run, crashed once each |
-| Injected crashes, all crash tests together | 19,205 |
-| Corrupt or torn checkpoints | 3,000 generated sets |
-| Real process kills | 2 SIGKILLs in the test suite |
-| Explain the change | 3,096 histories, 277,584 measure comparisons |
-| DuckDB baseline equals oracle | 3,000 histories |
-| Seeded generator against oracle | 2,572 events at the full calendar |
+| Incremental equals batch, on every day, after every event | 3,000 histories, 19,571 events |
+| Any arrival order gives byte-identical state | 3,090 histories |
+| Redelivery changes nothing | 3,126 histories |
+| Past answers never change, for views and for single records | 3,000 histories each |
+| Explained contributions sum to the difference exactly | 3,124 histories, 272,560 measures |
+| The changed-record list is complete and correct | 3,108 histories |
+| Recovery after a crash at any write boundary | 19,496 injected crashes, 3 real SIGKILLs |
+| Corrupt or torn checkpoints are ignored | 3,000 generated sets |
+| The DuckDB baseline equals the oracle | 3,000 histories |
 
-89 tests passed in 294 s. The default `make test` and CI use fewer examples (100 and 300 per
-property) with a fixed seed. The thorough run uses random seeds, so its exact counts vary
-between runs.
+- **The tests can fail.** `make mutation` plants 21 small bugs in the engine, one at a time. The
+  suite fails for all 21.
+- **The dashboard is tested in a real browser.** 15 Playwright tests cover the guided demo on
+  all three datasets, the correction form, dragging and keyboard control, a phone-sized
+  screen, error states, automated accessibility checks in light and dark, and the replay.
 
-`tools/mutation_check.py` plants 17 small bugs in the engine, one at a time. The test suite
-fails for all 17.
+## Design trade-offs
 
-## What is verified and what is not
-
-**Verified by tests in this repository**
-
-| Claim | How |
-|---|---|
-| Order independence: any arrival order gives byte-identical view state | Property test, shuffled arrivals |
-| Idempotence: redelivering any events changes nothing | Property test |
-| Incremental equals batch after every single event, at every "as of" day | Property test against the oracle |
-| "As known" returns what the system returned then, for entities and for views | Property tests, recorded answers compared later |
-| Crash safety at nine named write boundaries, including crashes during recovery | Fault injection, exhaustive over generated runs, plus random histories |
-| Torn, corrupt or foreign checkpoint files are ignored | Property test and direct tests |
-| A real SIGKILL mid-stream recovers to the uninterrupted state | Subprocess test, and the dashboard's crash button |
-| Determinism: same log, byte-identical view state and checkpoint file | Property test |
-| Explain-the-change contributions sum to the difference exactly | Property test, every measure, every day on which an event falls |
-| The DuckDB baseline gives the same answers as the oracle | Property test |
-| The engine's own tests can fail | Mutation check, 17 of 17 |
-| `docker compose up` works on an Apple Silicon Mac | Built and run once on this machine, including the crash test inside the container |
-| The dashboard renders all panels for all three datasets | Viewed in headless Chrome screenshots |
-
-**Not verified**
-
-- Power loss or a kernel crash during a SQLite commit. SQLite's durability is trusted. On
-  macOS the default sync is `fsync`, not a full flush to the platter.
-- The dashboard has no automated tests. Its controls, the dataset switcher and the 90
-  second story were checked by screenshot, not by clicking through every path.
-- Generated property-test histories use a 40 day calendar and at most 14 events. The full
-  1,024 day calendar is checked against the oracle only on seeded generator runs.
-- Big-endian machines. Checkpoints written on one are refused on the other.
-- Docker on Linux or Windows hosts. Only tried on this Mac.
-- Benchmarks were run once. No confidence intervals.
-- Concurrent writers. There is one writer per log by design.
-- That the synthetic data resembles real claims, card or order data. The rates and delays
-  are invented.
+| Choice | What it buys | What it costs |
+|---|---|---|
+| State indexed by a fixed 1,024 day calendar | Any as-of day in microseconds, and state that does not grow with events | About 30 MB of state, and events outside the calendar are refused |
+| Re-derive one record on each event | Late, corrected and reordered events need no special case | A record with very many events would be slow |
+| Checkpoint and replay for "as known" | History costs no memory | Tens of milliseconds, not microseconds |
+| Exact percentiles over whole days, 0 to 255 | Values can be deleted and the answer stays exact | A longer wait reads as "255 or more" |
+| Pure Python, standard library only | Every line can be read and explained | About 100 µs per update, and large batches lose to DuckDB |
 
 ## Limitations
 
@@ -230,8 +172,54 @@ fails for all 17.
   and are raised to be non-decreasing. That does not affect timing, but the benchmark log is
   not a realistic arrival history.
 
-## How this was built
+## Not verified
+
+- Power loss or a kernel crash during a SQLite commit. SQLite's durability is trusted. On
+  macOS the default sync is `fsync`, not a full flush to the platter.
+- Browsers other than Chromium. The browser tests run only there.
+- Accessibility beyond automated axe checks and keyboard tests. No screen reader was used.
+- Generated property-test histories use a 40 day calendar and at most 14 events. The full
+  1,024 day calendar is checked against the oracle only on seeded generator runs.
+- Big-endian machines. Checkpoints written on one are refused on the other.
+- Docker on Linux or Windows hosts. Only tried on this Mac.
+- Benchmarks on any other machine. The refresh benchmark repeats each refresh 5 to 50 times in
+  one process. It gives medians and ranges, not confidence intervals.
+- Concurrent writers. There is one writer per log by design.
+- That the synthetic data resembles real claims, card or order data. The rates and delays
+  are invented.
+
+## Run the checks
+
+| Command | What it runs |
+|---|---|
+| `make lint` | Ruff and strict mypy |
+| `make test` | Unit and property tests, fixed seed |
+| `make test-thorough` | The same with 3,000 random histories per property |
+| `make mutation` | Plants 21 bugs, one at a time, and requires the tests to fail for each |
+| `make test-e2e` | Browser tests on the live app and on the replay |
+| `make bench-refresh`, `make bench` | The two benchmarks |
+| `make record` | Records the replay, video and screenshots again |
+| `make reset-demo` | Deletes the demo logs, with any corrections you sent, and seeds them again |
+
+## Documents
+
+- [DESIGN.md](DESIGN.md): the design, with a worked example
+- [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md): a guided tour with hard interview questions
+- [docs/benchmarks.md](docs/benchmarks.md): methods and full results
+- [docs/postmortem.md](docs/postmortem.md): the tests that passed too easily, and a wrong clock
+- [docs/adr](docs/adr): six decisions
+
+This repository was called `claims-time-machine` until December 2026, at
+`https://github.com/sankrantisrikar/claims-time-machine`. It was renamed because it now covers
+payments and orders as well as claims. The history is unchanged, and the Python packages keep
+their names.
+
+## License and attribution
+
+No license has been chosen yet, so all rights are reserved for now.
 
 The code, tests and documents were written by Claude (Anthropic's model) working in Claude
-Code, directed and reviewed by me. The design choices and the results are mine to defend,
-and `docs/WALKTHROUGH.md` is how I prepared to do that.
+Code, directed and reviewed by me. The design choices and the results are mine to defend, and
+`docs/WALKTHROUGH.md` is how I prepared to do that. Dashboard type is
+[Instrument Sans](https://github.com/Instrument/instrument-sans), under the SIL Open Font
+License. Charts use [Observable Plot](https://observablehq.com/plot/), under the ISC license.

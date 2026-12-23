@@ -6,6 +6,7 @@ import json
 import random
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -26,7 +27,7 @@ from timemachine.events import (
     parse_month,
 )
 from timemachine.generator import DAY_US
-from timemachine.rules import Tree, TreeKey
+from timemachine.rules import EntityState, Fate, Tree, TreeKey, fates
 from timemachine.snapshot import AGING_BUCKETS
 from timemachine.views import Views
 from timemachine_api import crashlab
@@ -34,6 +35,7 @@ from timemachine_api import crashlab
 DOMAIN = Domain(epoch=date(2025, 1, 1))
 EPOCH_UNIX_DAY = (DOMAIN.epoch - date(1970, 1, 1)).days
 LATE_AFTER_DAYS = 2
+CACHE_ENTRIES = 256
 
 
 class EventIn(BaseModel):
@@ -76,12 +78,18 @@ class Store:
             for key in DATASETS
         }
         self.locks = {key: threading.Lock() for key in DATASETS}
-        self.cache: dict[tuple[Any, ...], Any] = {}
+        self.cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
 
     def get(self, key: str) -> tuple[Dataset, Engine, threading.Lock]:
         if key not in DATASETS:
             raise HTTPException(404, f"unknown dataset {key!r}")
         return DATASETS[key], self.engines[key], self.locks[key]
+
+    def remember(self, cache_key: tuple[Any, ...], value: Any) -> None:
+        """Keep an answer, and drop the oldest past the limit. Each as_of day is a new key."""
+        self.cache[cache_key] = value
+        while len(self.cache) > CACHE_ENTRIES:
+            self.cache.popitem(last=False)
 
     def close(self) -> None:
         for engine in self.engines.values():
@@ -149,6 +157,38 @@ def _event_row(dataset: Dataset, c: Contribution) -> dict[str, Any]:
     }
 
 
+def _state_row(dataset: Dataset, state: EntityState) -> dict[str, Any]:
+    def iso(day: int | None) -> str | None:
+        return None if day is None else DOMAIN.date_of(day).isoformat()
+
+    first = state.first_decision
+    return {
+        "status": dataset.status_names[state.status],
+        "group": state.group,
+        "amount_cents": state.amount_cents,
+        "open_date": iso(state.open_day),
+        "first_decision": dataset.kind_names[first] if first else None,
+        "settled_date": iso(state.settled_day),
+    }
+
+
+def _in_cell(state: EntityState, group: str, month: int | None) -> bool:
+    if state.open_day is None or (group and state.group != group):
+        return False
+    return month is None or DOMAIN.month_of(state.open_day) == month
+
+
+def _month(label: str) -> int:
+    try:
+        return parse_month(label)
+    except ValueError:
+        raise HTTPException(422, "month must look like 2025-03") from None
+
+
+def _arrival_row(dataset: Dataset, seq: int, system_time: int, event: Event) -> dict[str, Any]:
+    return _event_row(dataset, Contribution(seq, system_time, event, {}))
+
+
 def _merge(
     dataset: Dataset, parts: dict[str, list[Contribution]], values: bool = False
 ) -> list[dict[str, Any]]:
@@ -166,7 +206,7 @@ def _merge(
 def create_app(
     data_dir: Path, static_dir: Path | None = None, bench_dir: Path | None = None
 ) -> FastAPI:
-    app = FastAPI(title="Time machine", description="Synthetic data only.")
+    app = FastAPI(title="Temporal Engine", description="Synthetic data only.")
     store = Store(data_dir)
     app.state.store = store
 
@@ -225,11 +265,14 @@ def create_app(
             )
         stamp = _us(body.system_time) if body.system_time else int(time.time() * 1_000_000)
         with lock:
+            started = time.perf_counter()
             try:
                 stored = engine.ingest(events, stamp)
             except InvalidEvent as error:
                 raise HTTPException(422, str(error)) from None
+            elapsed = time.perf_counter() - started
             return {
+                "elapsed_us": round(elapsed * 1_000_000),
                 "stored": stored,
                 "duplicates": len(events) - stored,
                 "head_seq": engine.log.head_seq,
@@ -259,29 +302,26 @@ def create_app(
         group: str,
         month: str,
         points: Annotated[int, Query(ge=2, le=200)] = 60,
+        as_of: date | None = None,
     ) -> list[dict[str, Any]]:
         """How one cell of the rejection view read at evenly spaced system times."""
-        try:
-            parse_month(month)
-        except ValueError:
-            raise HTTPException(422, "month must look like 2025-03") from None
+        cell = _month(month)
         _, engine, lock = store.get(key)
         with lock:
             head = engine.log.head_seq
-            cache_key = ("restatement", key, group, month, points, head)
+            cache_key = ("restatement", key, group, month, points, as_of, head)
             if cache_key not in store.cache and head:
-                # Sample from the start of the month to 240 days later, inside the log's
-                # own time range. That is where the number moves.
-                cell = parse_month(month)
+                # Sample from the start of the month to the end of the log, so a correction
+                # that arrives a year later still shows.
                 month_start = date(cell // 12, cell % 12 + 1, 1)
                 opens = ((month_start - date(1970, 1, 1)).days) * DAY_US
                 first = max(engine.log.time_at_seq(1), opens)
-                last = max(first, min(engine.log.head_time, opens + 240 * DAY_US))
+                last = max(first, engine.log.head_time)
                 times = [first + (last - first) * i // (points - 1) for i in range(points)]
                 seqs = [engine.log.seq_at_time(t) for t in times]
                 rows = []
                 for when, (seq, past) in zip(times, engine.walk(seqs), strict=True):
-                    rejected, decided = past.rejection(group, cell)
+                    rejected, decided = past.rejection(group, cell, _day(as_of))
                     rows.append(
                         {
                             "system_time": _iso(when),
@@ -291,7 +331,7 @@ def create_app(
                             "rate": _rate(rejected, decided),
                         }
                     )
-                store.cache[cache_key] = rows
+                store.remember(cache_key, rows)
             return list(store.cache.get(cache_key, []))
 
     @app.get("/api/{key}/explain")
@@ -317,7 +357,7 @@ def create_app(
             day = _day(as_of)
             then, now = engine.at(start), engine.at(end)
             if metric == "rejection":
-                cell = parse_month(month)
+                cell = _month(month)
                 measures = {
                     "rejected": (TreeKey(Tree.REJECTED, group, cell), 0, 0),
                     "decided": (TreeKey(Tree.DECIDED, group, cell), 0, 0),
@@ -362,6 +402,123 @@ def create_app(
                 }
             return out
 
+    @app.get("/api/{key}/changes")
+    def changes(
+        key: str,
+        from_known: datetime,
+        to_known: datetime,
+        group: str = "",
+        month: str = "",
+        as_of: date | None = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    ) -> dict[str, Any]:
+        """The entities whose state on a day reads differently at two system times.
+
+        With a group or month, keeps entities that were in that cell before or after.
+        """
+        dataset, engine, lock = store.get(key)
+        cell = _month(month) if month else None
+        with lock:
+            start = engine.log.seq_at_time(_us(from_known))
+            end = engine.log.seq_at_time(_us(to_known))
+            if start > end:
+                raise HTTPException(422, "from_known is after to_known")
+            day = _day(as_of)
+            found = [
+                c
+                for c in engine.changes(day, start, end)
+                if _in_cell(c.before, group, cell) or _in_cell(c.after, group, cell)
+            ]
+        found.sort(key=lambda c: c.arrived[-1][0], reverse=True)
+        moves: dict[tuple[str, str], int] = {}
+        for c in found:
+            names = dataset.status_names
+            move = (names[c.before.status], names[c.after.status])
+            moves[move] = moves.get(move, 0) + 1
+        return {
+            "as_of": DOMAIN.date_of(day).isoformat(),
+            "from_seq": start,
+            "to_seq": end,
+            "total": len(found),
+            "moves": [
+                {"before": a, "after": b, "count": n}
+                for (a, b), n in sorted(moves.items(), key=lambda item: (-item[1], item[0]))
+            ],
+            "rows": [
+                {
+                    "entity_id": c.entity_id,
+                    "before": _state_row(dataset, c.before),
+                    "after": _state_row(dataset, c.after),
+                    "arrived": [_arrival_row(dataset, *row) for row in c.arrived],
+                }
+                for c in found[:limit]
+            ],
+        }
+
+    @app.get("/api/{key}/entity/{entity_id}")
+    def entity(
+        key: str,
+        entity_id: str,
+        from_known: datetime,
+        to_known: datetime,
+        as_of: date | None = None,
+    ) -> dict[str, Any]:
+        """One entity's events, with what each one does to the answer at two system times."""
+        dataset, engine, lock = store.get(key)
+        with lock:
+            start = engine.log.seq_at_time(_us(from_known))
+            end = engine.log.seq_at_time(_us(to_known))
+            if start > end:
+                raise HTTPException(422, "from_known is after to_known")
+            day = _day(as_of)
+            rows = engine.log.entity_log(entity_id, end)
+            if not rows:
+                raise HTTPException(404, f"no event for {entity_id!r} had arrived by then")
+            then_state = engine.entity(entity_id, day, start)
+            now_state = engine.entity(entity_id, day, end)
+        then = fates([e for seq, _, e in rows if seq <= start], day)
+        now = fates([e for _, _, e in rows], day)
+        seq_of = {e.event_id: seq for seq, _, e in rows}
+
+        def row(seq: int, system_time: int, e: Event) -> dict[str, Any]:
+            before: Fate | None = then.get(e.event_id)
+            return {
+                **_arrival_row(dataset, seq, system_time, e),
+                "event_id": e.event_id,
+                "group": e.group,
+                "amount_cents": e.amount_cents,
+                "amended_date": (
+                    DOMAIN.date_of(e.amended_day).isoformat() if e.kind is Kind.AMEND else None
+                ),
+                "target_seq": seq_of.get(e.target),
+                "then": before.value if before else "not_arrived",
+                "now": now[e.event_id].value,
+            }
+
+        return {
+            "entity_id": entity_id,
+            "as_of": DOMAIN.date_of(day).isoformat(),
+            "from_seq": start,
+            "to_seq": end,
+            "before": _state_row(dataset, then_state),
+            "after": _state_row(dataset, now_state),
+            "events": [row(*r) for r in rows],
+        }
+
+    @app.post("/api/{key}/recompute")
+    def recompute(key: str) -> dict[str, Any]:
+        """Time a full recompute of the live log and compare it with the live views."""
+        _, engine, lock = store.get(key)
+        with lock:
+            started = time.perf_counter()
+            views = engine.recompute()
+            elapsed = time.perf_counter() - started
+            return {
+                "events": engine.log.head_seq,
+                "elapsed_us": round(elapsed * 1_000_000),
+                "matches_live_views": views.serialize() == engine.views.serialize(),
+            }
+
     @app.get("/api/{key}/lateness")
     def lateness(
         key: str, as_known: datetime | None = None, as_known_seq: int | None = None
@@ -372,7 +529,7 @@ def create_app(
             seq = _seq(engine, as_known, as_known_seq)
             cache_key = ("lateness", key, seq)
             if cache_key not in store.cache:
-                store.cache[cache_key] = engine.log.lateness(seq, EPOCH_UNIX_DAY, 7, 7)
+                store.remember(cache_key, engine.log.lateness(seq, EPOCH_UNIX_DAY, 7, 7))
             cells = store.cache[cache_key]
         return {
             "day_bin": 7,
@@ -385,6 +542,17 @@ def create_app(
                 }
                 for a, b, n in cells
             ],
+        }
+
+    @app.get("/api/{key}/plane")
+    def plane(key: str) -> dict[str, Any]:
+        """Every event in the log, binned by the week it happened and the week it arrived."""
+        _, engine, lock = store.get(key)
+        with lock:
+            cells = engine.log.plane(EPOCH_UNIX_DAY, 7)
+        return {
+            "day_bin": 7,
+            "cells": [{"valid_day": a * 7, "arrival_day": b * 7, "count": n} for a, b, n in cells],
         }
 
     @app.get("/api/{key}/metrics")
@@ -415,12 +583,19 @@ def create_app(
         )
         return crashlab.report_dict(report)
 
-    @app.get("/api/bench")
-    def bench() -> dict[str, Any]:
-        path = (bench_dir or Path("bench/results")) / "results.json"
+    def _results(name: str) -> dict[str, Any]:
+        path = (bench_dir or Path("bench/results")) / name
         if not path.exists():
             return {"available": False}
         return {"available": True, **json.loads(path.read_text())}
+
+    @app.get("/api/bench")
+    def bench() -> dict[str, Any]:
+        return _results("results.json")
+
+    @app.get("/api/bench/refresh")
+    def bench_refresh() -> dict[str, Any]:
+        return _results("refresh.json")
 
     if static_dir is not None and static_dir.exists():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="dashboard")

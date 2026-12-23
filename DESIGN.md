@@ -283,6 +283,31 @@ arrival (arrived more than 2 days after its valid day), or on time.
 
 Cost: `O((B - A) * (log n + k log k))`. It is a scan of the window, not an index lookup.
 
+### 8.1 Changed records
+
+Explain answers "which events moved this number". `Engine.changes` answers "which records read
+differently now". For a day `v` and two log positions `s1 <= s2` it returns every entity whose
+state as of `v` differs between them, with both states and what arrived in between.
+
+Only an entity with an event in `(s1, s2]` can differ, so only those are read. One index read
+per entity gives both states: the rules run once on the events up to `s1` and once on all of
+them. Cost is `O(w + m (log n + k log k))` for `w` log entries in the window on `m` entities.
+
+The two answers are different on purpose. A denied claim that is now appealed is a changed
+record, but it does not move the denial rate, so explain does not list it.
+
+### 8.2 What each event does
+
+The trace view labels each event of a record, then and now: counts, counts as amended,
+retracted, after the as-of day, waiting for its target, or no effect. `rules.fates` works out
+"no effect" by removing the event and comparing the entity's state. That is slower than a
+second set of lifecycle rules, `O(k^2 log k)`, but it cannot disagree with the first set, and
+`k` is a handful.
+
+One consequence is worth knowing. The label is about today's answer, not about history. If a
+claim is paid, reversed and paid again, the first payment has no effect on where the claim
+stands now, although it had one in between.
+
 ## 9. Checkpoint and recovery
 
 The log is the only durable truth. View state is derived. A checkpoint is a cache of it.
@@ -343,8 +368,8 @@ constant), `T` days in the domain, `V = 256`, `C` events between checkpoints.
 The benchmark compares time per update against two full recomputes: the Python oracle and a
 DuckDB SQL query over the same events. The DuckDB query's answers are checked against the
 engine's before its time is reported. Incremental wins per single update and loses when many
-updates are batched between reads. The README reports the measured ratio and the batch size
-where the two cross.
+updates are batched between reads. `docs/benchmarks.md` reports the measured ratio and
+the batch size where the two cross.
 
 ## 11. What I chose not to build
 
