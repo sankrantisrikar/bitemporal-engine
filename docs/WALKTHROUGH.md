@@ -1,6 +1,6 @@
 # Walkthrough
 
-A guided tour for defending this project in an interview. Six ideas. For each: the files to
+A guided tour for defending this project in an interview. Seven ideas. For each: the files to
 read in order, the idea in plain English, and the five hardest questions with answers taken
 from this code. Measured numbers are in the README. Quote them from there.
 
@@ -268,7 +268,51 @@ asked about. The pieces add up to the difference exactly. It is arithmetic, not 
 
 ---
 
-## 6. How I know it is right
+## 6. Then and now: changed records and one record's trace
+
+**Read in order**
+
+1. `DESIGN.md` sections 8.1 and 8.2
+2. `src/timemachine/engine.py`: `changes`, `recompute`
+3. `src/timemachine/rules.py`: `Fate`, `fates`
+4. `tests/test_changes.py`
+5. `tests/test_api.py`: `test_a_late_correction_changes_now_and_never_changes_then`
+
+**In plain English**
+
+Ask the same question twice: once with what was known then, once with what is known now. A
+record is in the changed list if its two answers differ. For one record, each event gets a
+label that says what it does to each answer.
+
+**Hard questions**
+
+1. *Why do 12 claims read differently when only 8 events moved the rate?*
+   They answer different questions. A claim that went from denied to appealed changed, but its
+   first decision did not, so the rate did not move. Explain follows one number. The changed
+   list follows the records.
+
+2. *How do you know the changed list is complete?*
+   A state is a function of the entity's events, so an entity with no event in the window
+   cannot differ. The property test compares the list with the oracle, for every entity, at
+   every day on which something happens.
+
+3. *Why remove each event and recompute to decide "no effect"?*
+   The other way is a second copy of the lifecycle rules that says which events are ignored.
+   Two copies drift apart. This costs `O(k^2 log k)` for one record's `k` events, on a page
+   that shows one record.
+
+4. *You send a correction. What stops it from changing the old report?*
+   Its position in the log. "Then" is a sequence number, and the correction has a later one.
+   There is no code that protects the old answer, because no code path can reach it: `at(s)`
+   reads entries up to `s`.
+
+5. *Which arrives first when the clock says they arrived together?*
+   The sequence number decides, not the timestamp. A batch shares one timestamp, so "known at
+   the end of that day" includes all of it.
+
+---
+
+## 7. How I know it is right
 
 **Read in order**
 
@@ -283,7 +327,7 @@ asked about. The pieces add up to the difference exactly. It is arithmetic, not 
 
 There are three separate statements of the rules: the engine (atoms and trees), the oracle
 (plain loops, one day at a time), and a DuckDB SQL query. They are compared on thousands of
-random histories. Then the engine is broken on purpose, 17 different ways, to check the
+random histories. Then the engine is broken on purpose, 21 different ways, to check the
 tests notice.
 
 **Hard questions**
@@ -320,3 +364,23 @@ tests notice.
    DuckDB wins. The README gives the break-even batch size at each scale. Incremental earns
    its keep when reads follow writes closely, and when you need `as_of` and exact
    explanations, which the batch query does not give for free.
+
+---
+
+## Showing it in 90 seconds
+
+`make demo`, then **Start the guided demo**. It has eight steps and plays by itself. Use Next
+to go at your own pace. What to say at each:
+
+| Step | Say |
+|---|---|
+| 1. A report someone read | "As of October 28, known on October 28. Both answers match." |
+| 2. Late events arrive | "Same question. Only what we know moves. The number is restated." |
+| 3. The difference | "These events, and only these, moved it. The sums are exact." |
+| 4. One claim | "This event had not arrived then, so it could not count." |
+| 5. A correction | "A retraction is appended. Nothing is edited." |
+| 6. Then is unchanged | "The old report still reads the same. The new one moved by one." |
+| 7. Recompute | "The slow path gives the same bytes." |
+| 8. The benchmark | "And here is where a batch recompute beats me." |
+
+Each run adds one correction to the demo log. `make reset-demo` starts over.

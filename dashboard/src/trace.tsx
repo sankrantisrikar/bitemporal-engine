@@ -1,7 +1,7 @@
 /** One record: its events in arrival order, what each does then and now, and corrections. */
 
 import { type FormEvent, useEffect, useState } from "react";
-import type { DatasetMeta, Fate, IngestResult, NewEvent, Trace, TraceEvent } from "./api";
+import type { DatasetMeta, Fate, IngestResult, NewEvent, Trace, TraceEvent, Views } from "./api";
 import { Empty } from "./chart";
 import { differences } from "./compare";
 import { longDate, money, seconds, whole } from "./format";
@@ -18,7 +18,14 @@ const FATES: Record<Fate, string> = {
 const LIVE = new Set<Fate>(["counts", "amended"]);
 
 export type Draft = Omit<NewEvent, "entity_id" | "source_ref">;
-export type Sent = { result: IngestResult; what: string; entity: string };
+export type Sent = {
+  result: IngestResult;
+  what: string;
+  entity: string;
+  day: number;
+  asOf: number;
+  before: Views; // every answer as it read just before this correction
+};
 
 export function TraceView({ trace, meta }: { trace: Trace; meta: DatasetMeta }) {
   const changed = differences(trace.before, trace.after);

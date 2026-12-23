@@ -4,12 +4,14 @@ import { counts, openPage, walkDemo, watchErrors } from "./helpers";
 
 const TABS = ["Compare", "Trace a record", "Reports", "Engine"];
 
-test("the guided demo changes now and leaves then alone", async ({ page }) => {
-  const errors = watchErrors(page);
-  await openPage(page, "?demo=1&play=0");
-  await walkDemo(page);
-  expect(errors).toEqual([]);
-});
+for (const dataset of ["claims", "cards", "orders"]) {
+  test(`the guided demo changes now and leaves then alone, for ${dataset}`, async ({ page }) => {
+    const errors = watchErrors(page);
+    await openPage(page, `?demo=1&play=0&dataset=${dataset}`);
+    await walkDemo(page);
+    expect(errors).toEqual([]);
+  });
+}
 
 test("a correction sent from the form shows in the trace and the answer", async ({ page }) => {
   const errors = watchErrors(page);
@@ -87,6 +89,8 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.getByRole("navigation").getByRole("button", { name }).click();
       }
       await page.waitForLoadState("networkidle");
+      // Check the loaded page, not its placeholders.
+      await expect(page.locator({ "Trace a record": ".timeline", Engine: ".tiles" }[name] ?? ".figure svg").first()).toBeVisible();
       const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
       expect(violations.map((v) => `${name}: ${v.id} ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
     }

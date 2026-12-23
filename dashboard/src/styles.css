@@ -296,7 +296,9 @@ thead th {
   font-weight: 650;
   letter-spacing: -0.02em;
 }
-.tiles p {
+.tiles .hint {
+  font-weight: 400;
+  letter-spacing: 0;
   margin: 0;
   color: var(--muted);
   font-size: 13px;
@@ -494,6 +496,11 @@ select:disabled {
 }
 .state-status::first-letter {
   text-transform: uppercase;
+}
+.answer .was-line {
+  margin-top: 6px;
+  color: var(--now);
+  font-size: 14px;
 }
 .verdict {
   margin: 16px 0 20px;

@@ -158,7 +158,8 @@ def suite_fails(edit: tuple[str, str, str] | None) -> bool:
         copy = Path(name)
         for part in ("src", "tests", "bench"):
             shutil.copytree(ROOT / part, copy / part, ignore=IGNORE)
-        shutil.copy(ROOT / "pyproject.toml", copy)
+        for file in ("pyproject.toml", "README.md"):
+            shutil.copy(ROOT / file, copy)
         if edit is not None:
             path = copy / "src" / "timemachine" / edit[0]
             path.write_text(path.read_text().replace(edit[1], edit[2]))

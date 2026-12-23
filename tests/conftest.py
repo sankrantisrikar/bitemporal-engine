@@ -20,5 +20,7 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "quick"))
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    out = Path(__file__).parent.parent / ".test-stats.json"
+    # TM_STATS lets test runs side by side keep separate counts.
+    default = Path(__file__).parent.parent / ".test-stats.json"
+    out = Path(os.environ.get("TM_STATS", default))
     out.write_text(json.dumps(stats.COUNTS, indent=2, sort_keys=True) + "\n")

@@ -61,6 +61,9 @@ export async function walkDemo(page: Page) {
     .poll(() => counts(page, "now"))
     .toEqual({ rejected: beforeCorrection.rejected - 1, decided: beforeCorrection.decided - 1 });
   expect(await counts(page, "then")).toEqual(original);
+  await expect(answer(page, "now")).toContainText(
+    `${beforeCorrection.rejected} of ${beforeCorrection.decided}`,
+  );
   await next.click();
   await at(7);
   await expect(page.getByText("The maintained views and the recomputed ones are identical.")).toBeVisible();

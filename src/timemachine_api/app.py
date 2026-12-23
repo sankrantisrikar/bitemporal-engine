@@ -6,6 +6,7 @@ import json
 import random
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -34,6 +35,7 @@ from timemachine_api import crashlab
 DOMAIN = Domain(epoch=date(2025, 1, 1))
 EPOCH_UNIX_DAY = (DOMAIN.epoch - date(1970, 1, 1)).days
 LATE_AFTER_DAYS = 2
+CACHE_ENTRIES = 256
 
 
 class EventIn(BaseModel):
@@ -76,12 +78,18 @@ class Store:
             for key in DATASETS
         }
         self.locks = {key: threading.Lock() for key in DATASETS}
-        self.cache: dict[tuple[Any, ...], Any] = {}
+        self.cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
 
     def get(self, key: str) -> tuple[Dataset, Engine, threading.Lock]:
         if key not in DATASETS:
             raise HTTPException(404, f"unknown dataset {key!r}")
         return DATASETS[key], self.engines[key], self.locks[key]
+
+    def remember(self, cache_key: tuple[Any, ...], value: Any) -> None:
+        """Keep an answer, and drop the oldest past the limit. Each as_of day is a new key."""
+        self.cache[cache_key] = value
+        while len(self.cache) > CACHE_ENTRIES:
+            self.cache.popitem(last=False)
 
     def close(self) -> None:
         for engine in self.engines.values():
@@ -323,7 +331,7 @@ def create_app(
                             "rate": _rate(rejected, decided),
                         }
                     )
-                store.cache[cache_key] = rows
+                store.remember(cache_key, rows)
             return list(store.cache.get(cache_key, []))
 
     @app.get("/api/{key}/explain")
@@ -521,7 +529,7 @@ def create_app(
             seq = _seq(engine, as_known, as_known_seq)
             cache_key = ("lateness", key, seq)
             if cache_key not in store.cache:
-                store.cache[cache_key] = engine.log.lateness(seq, EPOCH_UNIX_DAY, 7, 7)
+                store.remember(cache_key, engine.log.lateness(seq, EPOCH_UNIX_DAY, 7, 7))
             cells = store.cache[cache_key]
         return {
             "day_bin": 7,

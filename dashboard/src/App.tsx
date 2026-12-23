@@ -18,7 +18,7 @@ import {
 } from "./api";
 import { Empty, Panel, useTheme } from "./chart";
 import { ChangedRows, ExplainView, RestatementChart } from "./compare";
-import { buildDemo, type DemoControls, type DemoStep, retractable, type Tab } from "./demo";
+import { buildDemo, type DemoControls, type DemoStep, demoSubjects, retractable, type Tab } from "./demo";
 import { BenchChart, CrashView, Health, RefreshChart } from "./engine-panels";
 import { dayOf, endOfDay, isoDay, longDate, monthName, pct, seconds, whole } from "./format";
 import { TimePlane } from "./plane";
@@ -253,6 +253,14 @@ export default function App() {
     }
   }, [meta, fail]);
 
+  // Handlers that run across several renders read the newest values here.
+  const live = useRef<{
+    meta?: DatasetMeta;
+    send?: (entity: string, draft: Draft, what: string) => Promise<number | null>;
+    runRecompute?: () => Promise<void>;
+    asOf: number;
+  }>({ asOf: 0 });
+
   /** Write one correction to the log, dated the day after the newest arrival. */
   const send = useCallback(
     async (entity: string, draft: Draft, what: string): Promise<number | null> => {
@@ -267,8 +275,10 @@ export default function App() {
           source_ref: `dashboard-${meta.head_seq + 1}`,
         };
         const noon = new Date(Date.parse(isoDay(meta.epoch, day)) + 43_200_000).toISOString();
+        const asOf = live.current.asOf;
+        const before = await api.views(meta.key, isoDay(meta.epoch, asOf), endOfDay(meta.epoch, lastDay));
         const result = await api.ingest(meta.key, [event], noon);
-        setSent({ result, what, entity });
+        setSent({ result, what, entity, day, asOf, before });
         setRecomputed(null);
         await loadMetas();
         setClocks((c) => c && { ...c, now: day });
@@ -303,9 +313,7 @@ export default function App() {
     });
   }, [meta, month, group, lastDay]);
 
-  // Steps run after renders they themselves cause, so they read the newest values here.
-  const live = useRef({ meta, send, runRecompute, group, month });
-  live.current = { meta, send, runRecompute, group, month };
+  live.current = { meta, send, runRecompute, asOf: clocks?.asOf ?? 0 };
 
   const goTo = useCallback(
     async (index: number) => {
@@ -341,24 +349,9 @@ export default function App() {
             setSweeping(false);
           }
         },
-        openClaim: async () => {
+        openClaim: () => {
           setClocks({ asOf: reportDay, then: reportDay, now: state.lastDay });
-          if (!state.claim) {
-            const reject = current.kinds[1];
-            const { group: g, month: m } = live.current;
-            const { rows } = await api.changes(current.key, g, m, demoWindow);
-            // Undecided apart from one rejection, so retracting it removes one decision.
-            for (const row of rows) {
-              if (row.after.first_decision !== reject || row.after.settled_date) continue;
-              const found = await api.entity(current.key, row.entity_id, demoWindow);
-              if (found.events.filter((e) => e.kind === reject).length === 1 && retractable(found, reject)) {
-                state.claim = row.entity_id;
-                break;
-              }
-            }
-          }
-          if (!state.claim) throw new Error("No rejected record changed in this window. Reset the demo data with make reset-demo.");
-          if (active()) setClaim(state.claim);
+          setClaim(state.claim);
         },
         sendRetraction: async () => {
           if (!state.correctedDay && state.claim) {
@@ -366,13 +359,13 @@ export default function App() {
             const target = retractable(found, current.kinds[1]);
             if (target && active()) {
               const draft = { kind: "VOID", valid_date: "", target: target.event_id };
-              const day = await live.current.send(state.claim, draft, `the retraction of ${target.kind}`);
+              const day = await live.current.send?.(state.claim, draft, `the retraction of ${target.kind}`);
               if (day) state.correctedDay = day;
             }
           }
           if (active()) showCorrected();
         },
-        recompute: () => live.current.runRecompute(),
+        recompute: async () => live.current.runRecompute?.(),
         showCorrected,
       };
       setError("");
@@ -401,7 +394,40 @@ export default function App() {
         fail(e);
         return;
       }
-      run.current = { id: run.current.id + 1, lastDay: REPLAY ? run.current.lastDay || lastDay : lastDay, claim: "", correctedDay: 0 };
+      const newest = REPLAY ? run.current.lastDay || lastDay : lastDay;
+      const reportDay = Math.min(START_DAY, newest);
+      const reject = meta.kinds[1];
+      let subject = null;
+      try {
+        const demoWindow = {
+          as_of: isoDay(meta.epoch, reportDay),
+          from_known: endOfDay(meta.epoch, reportDay),
+          to_known: endOfDay(meta.epoch, newest),
+        };
+        const [all, before, after] = await Promise.all([
+          api.changes(meta.key, "", month, demoWindow),
+          api.views(meta.key, demoWindow.as_of, demoWindow.from_known),
+          api.views(meta.key, demoWindow.as_of, demoWindow.to_known),
+        ]);
+        for (const row of demoSubjects(all.rows, reject, month, before, after)) {
+          const found = await api.entity(meta.key, row.entity_id, demoWindow);
+          if (found.events.filter((e) => e.kind === reject).length === 1 && retractable(found, reject)) {
+            subject = row;
+            break;
+          }
+        }
+      } catch (e) {
+        fail(e);
+        return;
+      }
+      if (!subject) {
+        setError(
+          `No ${meta.entity_noun} opened in ${monthName(month)} is left for the demo to correct. Choose another month, or run make reset-demo.`,
+        );
+        return;
+      }
+      run.current = { id: run.current.id + 1, lastDay: newest, claim: subject.entity_id, correctedDay: 0 };
+      setGroup(subject.after.group);
       setMetric("rejection");
       setSent(null);
       setRecomputed(null);
@@ -409,7 +435,7 @@ export default function App() {
       setPlaying(play);
       void goTo(0);
     },
-    [meta, lastDay, loadMetas, goTo, fail],
+    [meta, month, lastDay, loadMetas, goTo, fail],
   );
 
   const stopDemo = useCallback(() => {
@@ -480,6 +506,9 @@ export default function App() {
   const b = cellOf(now.value);
   const points = a?.rate != null && b?.rate != null ? (b.rate - a.rate) * 100 : null;
   const same = a && b ? a.rejected === b.rejected && a.decided === b.decided : !a && !b;
+  // What "now" read before the last correction, if that correction changed this very answer.
+  const earlier = sent && clocks.now >= sent.day && clocks.asOf === sent.asOf ? cellOf(sent.before) : null;
+  const was = earlier && b && (earlier.rejected !== b.rejected || earlier.decided !== b.decided) ? earlier : null;
   const reportViews = reportSide === "then" ? then.value : now.value;
   const openTrace = trace.value?.entity_id === claim ? trace.value : null;
 
@@ -584,15 +613,17 @@ export default function App() {
               </select>
             </h2>
             <div className="answers" aria-busy={then.busy || now.busy}>
-              <Answer tone="then" name="Known then" cell={a} />
-              <Answer tone="now" name="Known now" cell={b} />
+              <Answer tone="then" name="Known then" cell={a} was={null} />
+              <Answer tone="now" name="Known now" cell={b} was={was} />
             </div>
             <p className="verdict" aria-live="polite">
               {same
                 ? "Both answers are the same."
                 : points === null
                   ? "Only one of the two has an answer."
-                  : `Restated by ${points > 0 ? "+" : ""}${points.toFixed(1)} points without changing the question.`}
+                  : Math.abs(points) < 0.05
+                    ? "The rate rounds to the same value, but the counts behind it changed."
+                    : `Restated by ${points > 0 ? "+" : ""}${points.toFixed(1)} points without changing the question.`}
             </p>
             <Clock
               id="as-of"
@@ -880,7 +911,9 @@ export default function App() {
   );
 }
 
-function Answer({ tone, name, cell }: { tone: string; name: string; cell: Views["rejection"][number] | null }) {
+type Cell = Views["rejection"][number] | null;
+
+function Answer({ tone, name, cell, was }: { tone: string; name: string; cell: Cell; was: Cell }) {
   return (
     <div className={`answer ${tone}-edge`} data-testid={`answer-${tone}`}>
       <h3 className={tone}>{name}</h3>
@@ -888,6 +921,11 @@ function Answer({ tone, name, cell }: { tone: string; name: string; cell: Views[
       <p className="quiet">
         {cell ? `${whole.format(cell.rejected)} rejected of ${whole.format(cell.decided)} decided` : "no decision known"}
       </p>
+      {was ? (
+        <p className="was-line">
+          Before the correction: {pct(was.rate)}, {whole.format(was.rejected)} of {whole.format(was.decided)}
+        </p>
+      ) : null}
     </div>
   );
 }

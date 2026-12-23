@@ -273,7 +273,7 @@ export function Health({ metrics }: { metrics: Metrics | null }) {
         <div key={t.name}>
           <dt>{t.name}</dt>
           <dd>{t.value}</dd>
-          <p>{t.hint}</p>
+          <dd className="hint">{t.hint}</dd>
         </div>
       ))}
     </dl>

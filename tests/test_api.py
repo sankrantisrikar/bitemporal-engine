@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from timemachine import oracle
 from timemachine.datasets import DATASETS
 from timemachine.events import Kind, parse_month
-from timemachine_api.app import DOMAIN, create_app
+from timemachine_api.app import CACHE_ENTRIES, DOMAIN, create_app
 from timemachine_api.demo import seed
 
 
@@ -261,3 +261,11 @@ def test_plane_counts_every_event_once(client: TestClient) -> None:
     cells = client.get("/api/orders/plane").json()["cells"]
     assert sum(c["count"] for c in cells) == _meta(client, "orders")["head_seq"]
     assert all(c["arrival_day"] >= 0 and c["valid_day"] >= 0 for c in cells)
+
+
+def test_answers_are_cached_up_to_a_limit(client: TestClient) -> None:
+    store = client.app.state.store  # type: ignore[attr-defined]
+    for n in range(CACHE_ENTRIES + 20):
+        store.remember(("test", n), n)
+    assert len(store.cache) == CACHE_ENTRIES
+    assert ("test", CACHE_ENTRIES + 19) in store.cache and ("test", 0) not in store.cache

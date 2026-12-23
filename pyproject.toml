@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "claims-time-machine"
 version = "0.1.0"
-description = "Bitemporal claims engine with incremental views. Synthetic data only."
+description = "A bitemporal data engine with incremental views and explanations of late corrections. Synthetic data only."
 requires-python = ">=3.12"
 dependencies = []
 

@@ -2,9 +2,9 @@
 //
 // It starts the real engine on freshly seeded data and makes, in one go:
 //   public-replay/replay.json   every API response the demo needs, for the static replay build
-//   ../docs/media/*.webm        a video of the demo playing by itself
+//   ../docs/media/guided-demo.* a video of the demo playing by itself, and a GIF of it
 //   ../docs/media/*.png         screenshots
-// Nothing is edited afterwards. The timings on screen are the ones measured in that run.
+// The video formats need ffmpeg, on the PATH or named by FFMPEG. Nothing is edited afterwards. The timings on screen are the ones measured in that run.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
@@ -95,7 +95,16 @@ async function film(browser, base) {
   const video = page.video();
   await context.close();
   renameSync(await video.path(), `${MEDIA}/guided-demo.webm`);
-  console.log(`guided-demo.webm: ${seconds.toFixed(0)} seconds`);
+  const ffmpeg = (...args) =>
+    execFileSync(process.env.FFMPEG ?? "ffmpeg", ["-v", "error", "-y", "-i", `${MEDIA}/guided-demo.webm`, ...args]);
+  try {
+    ffmpeg("-c:v", "libx264", "-crf", "24", "-pix_fmt", "yuv420p", "-movflags", "+faststart", `${MEDIA}/guided-demo.mp4`);
+    const palette = "split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle";
+    ffmpeg("-vf", `fps=4,scale=960:-1:flags=lanczos,${palette}`, `${MEDIA}/guided-demo.gif`);
+  } catch (error) {
+    console.log(`Only the .webm was made. The other formats need ffmpeg: ${error.message}`);
+  }
+  console.log(`guided demo: ${seconds.toFixed(0)} seconds`);
 }
 
 async function screenshots(browser, base) {
