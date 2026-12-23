@@ -2,7 +2,7 @@
 
 A guided tour for defending this project in an interview. Seven ideas. For each: the files to
 read in order, the idea in plain English, and the five hardest questions with answers taken
-from this code. Measured numbers are in the README. Quote them from there.
+from this code. Measured numbers are in the README and `docs/benchmarks.md`. Quote them from there.
 
 Read `DESIGN.md` section 13 first. It works five events through by hand, and the same five
 events are tests.
@@ -41,7 +41,7 @@ one SQLite file, and it doubles as the lookup table for "all events of this clai
 3. *What exactly is fsynced, and what does it cost?*
    `synchronous=FULL` in WAL mode: every commit syncs the WAL. One commit per `append` call,
    so one sync per batch. That is why single-event ingest is much slower than batched
-   ingest. Both rates are in the README. On macOS, SQLite's default sync is `fsync`, not
+   ingest. Both rates are in `docs/benchmarks.md`. On macOS, SQLite's default sync is `fsync`, not
    `F_FULLFSYNC`, so a power cut could still lose the last commits. That is a stated limit.
 
 4. *The system clock goes backwards. What happens?*
@@ -205,7 +205,7 @@ load the newest good checkpoint, replay the rest. To answer "what did we know on
 4. *What does `as_known` cost?*
    A checkpoint load (decompress about 30 MB) plus replay of at most one checkpoint
    interval. Not constant time. The API keeps eight past states in an LRU cache so dragging
-   the slider is mostly cache hits and short replays. Measured latency is in the README.
+   the slider is mostly cache hits and short replays. Measured latency is in `docs/benchmarks.md`.
    The alternative, a structure versioned by system time, would make memory grow with the
    event count.
 
@@ -361,7 +361,7 @@ tests notice.
    For one update against one recompute, by a wide margin, and the gap widens with data.
    But DuckDB recomputes everything in a fraction of a second at sizes where the Python
    engine needs minutes to ingest. If the views are read once per large batch, recompute in
-   DuckDB wins. The README gives the break-even batch size at each scale. Incremental earns
+   DuckDB wins. `docs/benchmarks.md` gives the break-even batch size at each scale. Incremental earns
    its keep when reads follow writes closely, and when you need `as_of` and exact
    explanations, which the batch query does not give for free.
 

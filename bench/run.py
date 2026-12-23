@@ -1,4 +1,4 @@
-"""Benchmarks. Every number in the README comes from a run of this file.
+"""Benchmarks. The growth numbers in docs/benchmarks.md come from a run of this file.
 
 Usage: python -m bench.run [--sizes 10000,100000,1000000] [--out bench/results/results.json]
 

@@ -368,8 +368,8 @@ constant), `T` days in the domain, `V = 256`, `C` events between checkpoints.
 The benchmark compares time per update against two full recomputes: the Python oracle and a
 DuckDB SQL query over the same events. The DuckDB query's answers are checked against the
 engine's before its time is reported. Incremental wins per single update and loses when many
-updates are batched between reads. The README reports the measured ratio and the batch size
-where the two cross.
+updates are batched between reads. `docs/benchmarks.md` reports the measured ratio and
+the batch size where the two cross.
 
 ## 11. What I chose not to build
 
