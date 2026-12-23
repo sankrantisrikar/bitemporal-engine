@@ -64,6 +64,9 @@ export async function walkDemo(page: Page) {
   await expect(answer(page, "now")).toContainText(
     `${beforeCorrection.rejected} of ${beforeCorrection.decided}`,
   );
+  const now = await counts(page, "now");
+  const points = (now.rejected / now.decided - original.rejected / original.decided) * 100;
+  await expect(page.locator(".verdict")).toContainText(`${points.toFixed(2)} points`);
   await next.click();
   await at(7);
   await expect(page.getByText("The maintained views and the recomputed ones are identical.")).toBeVisible();

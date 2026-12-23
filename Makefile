@@ -15,7 +15,7 @@ test:
 	$(PY) -m pytest
 
 test-thorough:
-	HYPOTHESIS_PROFILE=thorough $(PY) -m pytest
+	$(PY) tools/thorough.py
 
 bench:
 	$(PY) -m bench.run

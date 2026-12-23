@@ -11,7 +11,7 @@ e-commerce orders.
 
 [![The guided demo: a late correction changes today's answer and leaves the old report alone](docs/media/guided-demo.gif)](docs/media/guided-demo.mp4)
 
-*@@DEMO_CAPTION@@*
+*A recording of the guided demo on the live app, about 80 seconds, at normal speed and not edited. Select it for the video.*
 
 ## The problem
 
@@ -118,7 +118,27 @@ query latency and growth to 10 million events.
 
 ### Tests
 
-@@TESTS@@
+Every engine answer is compared with a separate, deliberately simple batch implementation (the
+oracle) on random histories full of late, repeated, reordered and corrected events. From one
+run of `make test-thorough` on 2026-12-23, 102 of 102 tests passed:
+
+| Property | Coverage in that run |
+|---|---|
+| Incremental equals batch, on every day, after every event | 3,000 histories, 19,571 events |
+| Any arrival order gives byte-identical state | 3,090 histories |
+| Redelivery changes nothing | 3,126 histories |
+| Past answers never change, for views and for single records | 3,000 histories each |
+| Explained contributions sum to the difference exactly | 3,124 histories, 272,560 measures |
+| The changed-record list is complete and correct | 3,108 histories |
+| Recovery after a crash at any write boundary | 19,496 injected crashes, 3 real SIGKILLs |
+| Corrupt or torn checkpoints are ignored | 3,000 generated sets |
+| The DuckDB baseline equals the oracle | 3,000 histories |
+
+- **The tests can fail.** `make mutation` plants 21 small bugs in the engine, one at a time. The
+  suite fails for all 21.
+- **The dashboard is tested in a real browser.** 15 Playwright tests cover the guided demo on
+  all three datasets, the correction form, dragging and keyboard control, a phone-sized
+  screen, error states, automated accessibility checks in light and dark, and the replay.
 
 ## Design trade-offs
 

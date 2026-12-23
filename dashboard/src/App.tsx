@@ -621,9 +621,9 @@ export default function App() {
                 ? "Both answers are the same."
                 : points === null
                   ? "Only one of the two has an answer."
-                  : Math.abs(points) < 0.05
-                    ? "The rate rounds to the same value, but the counts behind it changed."
-                    : `Restated by ${points > 0 ? "+" : ""}${points.toFixed(1)} points without changing the question.`}
+                  : Math.abs(points) < 0.005
+                    ? "The rate is the same, but the counts behind it changed."
+                    : `Restated by ${points > 0 ? "+" : ""}${points.toFixed(2)} points without changing the question.`}
             </p>
             <Clock
               id="as-of"
