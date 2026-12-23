@@ -30,7 +30,7 @@ const START_DAY = 300;
 const BUCKETS = ["0-30", "31-60", "61-90", "90+"];
 const SWEEP_STOPS = 8;
 const SWEEP_MS = 520;
-const REPO = "https://github.com/sankrantisrikar/temporal-engine";
+const REPO = "https://github.com/sankrantisrikar/bitemporal-engine";
 const TABS: { key: Tab; name: string }[] = [
   { key: "compare", name: "Compare" },
   { key: "trace", name: "Trace a record" },
@@ -492,7 +492,7 @@ export default function App() {
   if (!meta || !clocks) {
     return (
       <main className="page">
-        <h1>Temporal Engine</h1>
+        <h1>Bitemporal Engine</h1>
         {error ? (
           <p className="error" role="alert">
             {error}. Start the engine with make demo, then reload.
@@ -528,7 +528,7 @@ export default function App() {
     <main className={step === null ? "page" : "page demo-on"}>
       <header className="masthead">
         <div>
-          <h1>Temporal Engine</h1>
+          <h1>Bitemporal Engine</h1>
           <p className="lede">See what a number was, what it is now, and which late events changed it.</p>
         </div>
         <div className="masthead-actions">

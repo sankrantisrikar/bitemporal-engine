@@ -9,7 +9,7 @@ RUN npm run build
 # Stage 2: the API, which also serves the built dashboard.
 FROM python:3.13-slim
 WORKDIR /app
-COPY pyproject.toml ./
+COPY pyproject.toml LICENSE ./
 COPY src/ src/
 RUN pip install --no-cache-dir ".[api]"
 COPY bench/results/ bench/results/

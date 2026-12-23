@@ -40,7 +40,7 @@ for (const [name, viewport] of [
     await expect(demo.getByRole("button", { name: "Next" })).toBeEnabled();
     await page.waitForTimeout(1_200); // longer than the demo waits before it scrolls
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    await expect(page.getByRole("heading", { name: "Temporal Engine" })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: "Bitemporal Engine" })).toBeInViewport();
     await expect(page.locator(".notice")).toBeInViewport({ ratio: 1 });
 
     // Further down the page the panel still says so, and no text claims to act live.

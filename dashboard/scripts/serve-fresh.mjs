@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [python, port] = process.argv.slice(2);
-const data = mkdtempSync(join(tmpdir(), "temporal-engine-"));
+const data = mkdtempSync(join(tmpdir(), "bitemporal-engine-"));
 const server = spawn(python, ["-m", "timemachine_api.demo"], {
   stdio: "inherit",
   env: {

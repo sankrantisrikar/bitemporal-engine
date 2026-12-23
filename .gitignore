@@ -19,3 +19,4 @@ data/
 .test-stats.json
 *.egg-info/
 docs/media/*.webm
+build/
