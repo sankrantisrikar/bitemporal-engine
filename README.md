@@ -9,6 +9,9 @@ e-commerce orders.
 > **All data in this project is synthetic.** It is generated from a seed. No real claims,
 > payments, orders, companies or people appear anywhere.
 
+**[Open the demo in your browser](https://sankrantisrikar.github.io/temporal-engine/)**. It is a replay: it
+plays recorded responses, with no engine behind it. The quickstart below runs the real one.
+
 [![The guided demo: a late correction changes today's answer and leaves the old report alone](docs/media/guided-demo.gif)](docs/media/guided-demo.mp4)
 
 *A recording of the guided demo on the live app, about 80 seconds, at normal speed and not edited. Select it for the video.*
@@ -58,7 +61,7 @@ flowchart LR
 ## Quickstart
 
 ```
-git clone https://github.com/sankrantisrikar/claims-time-machine && cd claims-time-machine
+git clone https://github.com/sankrantisrikar/temporal-engine && cd temporal-engine
 docker compose up
 ```
 
@@ -205,6 +208,11 @@ run of `make test-thorough` on 2026-12-23, 102 of 102 tests passed:
 - [docs/benchmarks.md](docs/benchmarks.md): methods and full results
 - [docs/postmortem.md](docs/postmortem.md): the tests that passed too easily, and a wrong clock
 - [docs/adr](docs/adr): six decisions
+
+This repository was called `claims-time-machine` until December 2026, at
+`https://github.com/sankrantisrikar/claims-time-machine`. It was renamed because it now covers
+payments and orders as well as claims. The history is unchanged, and the Python packages keep
+their names.
 
 ## License and attribution
 

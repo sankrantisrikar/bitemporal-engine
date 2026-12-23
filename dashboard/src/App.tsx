@@ -30,7 +30,7 @@ const START_DAY = 300;
 const BUCKETS = ["0-30", "31-60", "61-90", "90+"];
 const SWEEP_STOPS = 8;
 const SWEEP_MS = 520;
-const REPO = "https://github.com/sankrantisrikar/claims-time-machine";
+const REPO = "https://github.com/sankrantisrikar/temporal-engine";
 const TABS: { key: Tab; name: string }[] = [
   { key: "compare", name: "Compare" },
   { key: "trace", name: "Trace a record" },
