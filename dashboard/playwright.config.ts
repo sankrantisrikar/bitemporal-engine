@@ -11,8 +11,10 @@ const python = process.env.TM_PYTHON ?? "../.venv/bin/python";
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
-  workers: 4,
-  timeout: 40_000,
+  // All tests share one Python server. A small CI runner gets fewer browsers and more time in
+  // total. The limit on each single wait stays the same, so a step that hangs still fails.
+  workers: process.env.CI ? 2 : 4,
+  timeout: process.env.CI ? 120_000 : 40_000,
   expect: { timeout: 15_000 },
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
